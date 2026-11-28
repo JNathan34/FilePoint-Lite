@@ -9,6 +9,7 @@ using System.Net.Http;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading.Tasks;
 using DokanNet;
 
 namespace FilePoint.Windows;
@@ -40,6 +41,9 @@ internal sealed class FilePointDrive : IDokanOperations
         long Length, DateTimeOffset Modified, bool Hidden, IconChoice? Icon, byte[]? Data = null, string IconScope = "",
         bool IsDeviceGroup = false, bool VisibleShortcut = false)
     {
+        // Share the authoritative download length across Explorer's repeated opens of
+        // one listing. A refreshed/invalidated directory creates fresh nodes and lengths.
+        internal Lazy<long>? ExactLength { get; set; }
         internal FileAttributes Attributes => Directory
             ? FileAttributes.Directory | (Icon is null ? 0 : FileAttributes.ReadOnly) |
               (Hidden ? FileAttributes.Hidden : 0)
@@ -325,7 +329,11 @@ internal sealed class FilePointDrive : IDokanOperations
                         long start = offset + copied;
                         if (open.Block is null || start < open.Offset || start >= open.Offset + open.Block.Length)
                         {
-                            int blockSize = (int)Math.Min(item.Length - start, Math.Clamp(count - copied, 256 * 1024, 1024 * 1024));
+                            // Keep isolated thumbnail/metadata reads small, then read ahead
+                            // for copies and applications consuming the file sequentially.
+                            bool sequential = open.Block is not null && start == open.Offset + open.Block.Length;
+                            int blockSize = (int)Math.Min(item.Length - start,
+                                Math.Max(count - copied, sequential ? 4 * 1024 * 1024 : 256 * 1024));
                             open.Block = api.Read(item.Source, item.Path, item.Length, start, blockSize);
                             open.Offset = start;
                         }
@@ -610,8 +618,18 @@ internal sealed class FilePointDrive : IDokanOperations
         return folder;
     }
 
-    private Node WithFileLength(Node item) => item.Directory || item.Data is not null
-        ? item : item with { Length = api.GetFileLength(item.Source, item.Path) };
+    private Node WithFileLength(Node item)
+    {
+        if (item.Directory || item.Data is not null)
+            return item;
+        try { return item with { Length = item.ExactLength?.Value ?? api.GetFileLength(item.Source, item.Path) }; }
+        catch
+        {
+            // Lazy also caches exceptions; a transient outage must be retryable.
+            item.ExactLength = null;
+            throw;
+        }
+    }
 
     private Node[] Children(Node folder)
     {
@@ -642,8 +660,11 @@ internal sealed class FilePointDrive : IDokanOperations
         if (folder.IsDeviceGroup)
             return ListDevices(folder);
 
-        var listing = api.List(folder.Source, folder.Path);
-        var manifest = ReadManifest(folder.Source, folder.IconScope + folder.Path);
+        var manifestRequest = Task.Run(() => ReadManifest(folder.Source, folder.IconScope + folder.Path));
+        Listing listing;
+        IconManifest? manifest;
+        try { listing = api.List(folder.Source, folder.Path); }
+        finally { manifest = manifestRequest.GetAwaiter().GetResult(); }
         var hidden = new HashSet<string>(manifest?.Hidden ?? [], StringComparer.Ordinal);
         var entries = new Dictionary<string, Node>(NameComparer);
         foreach (var item in listing.Folders ?? [])
@@ -662,6 +683,11 @@ internal sealed class FilePointDrive : IDokanOperations
                 ChildPath(folder, item.Name), directory, Math.Max(item.Size, 0), item.Modified,
                 item.Hidden || hidden.Contains(item.Name), directory ? FindIcon(manifest, item.Name) : null,
                 IconScope: folder.IconScope);
+            if (!directory)
+            {
+                string source = entry.Source, path = entry.Path;
+                entry.ExactLength = new Lazy<long>(() => api.GetFileLength(source, path));
+            }
             entries.TryAdd(item.Name, entry);
         }
     }

@@ -19,6 +19,16 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--performance"))
+        {
+            PerformanceTests.Run(args.Contains("--baseline"));
+            return;
+        }
+        if (args.Contains("--performance-live"))
+        {
+            PerformanceTests.RunLive();
+            return;
+        }
         var fixture = new Fixture();
         using var api = new FilePointApi(new Uri("https://filepoint.example"), fixture);
         try
@@ -73,6 +83,7 @@ internal static class Program
             TestNative(api, icons, fixture);
             TestRemount(api, icons);
             WriteTests.Run();
+            PerformanceTests.Run();
         }
         SignInTests.Run(args);
     }

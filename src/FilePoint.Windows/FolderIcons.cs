@@ -17,6 +17,8 @@ internal sealed class FolderIcons
     private readonly string assetPath = Path.Combine(AppContext.BaseDirectory, "Assets");
     private readonly Dictionary<string, int> codePoints;
     private readonly ConcurrentDictionary<string, byte[]> material = new();
+    private sealed record CachedIcon(DateTimeOffset Expires, Lazy<byte[]> Bytes);
+    private readonly ConcurrentDictionary<string, CachedIcon> remote = new();
 
     internal FolderIcons()
     {
@@ -45,6 +47,25 @@ internal sealed class FolderIcons
         if (choice.Url is not { } url)
             throw new FileNotFoundException("FilePoint does not recognize this folder icon.");
 
+        // The URL includes the server's icon version. Explorer requests the same
+        // icon through many handles; share both the download and conversion.
+        if (remote.Count >= 128)
+            remote.Clear();
+        var now = DateTimeOffset.UtcNow;
+        var cached = remote.AddOrUpdate(url, NewIcon, (link, previous) =>
+            previous.Expires > now ? previous : NewIcon(link));
+        try { return cached.Bytes.Value; }
+        catch
+        {
+            remote.TryRemove(new KeyValuePair<string, CachedIcon>(url, cached));
+            throw;
+        }
+
+        CachedIcon NewIcon(string link) => new(now.AddSeconds(15), new Lazy<byte[]>(() => LoadRemote(link, api)));
+    }
+
+    private byte[] LoadRemote(string url, FilePointApi api)
+    {
         var image = api.GetIcon(url);
         if (image.AsSpan().StartsWith(new byte[] { 0, 0, 1, 0 }))
             return image;
