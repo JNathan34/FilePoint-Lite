@@ -14,21 +14,25 @@ internal sealed class UpdateWindow : Window
     private readonly GitHubUpdates github = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Action<GitHubUpdate?> report;
-    private readonly TextBlock heading = new() { FontSize = 23, FontWeight = FontWeights.SemiBold };
+    private readonly TextBlock heading = new() { TextWrapping = TextWrapping.Wrap, FontSize = 23, FontWeight = FontWeights.SemiBold };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly ProgressBar progress = new() { Height = 5, Maximum = 100, Margin = new Thickness(0, 16, 0, 0), Visibility = Visibility.Collapsed };
     private readonly Button action = new() { IsDefault = true, MinWidth = 136 };
+    private readonly UpdatePreferences preferences;
+    private readonly TextBlock lastChecked = new() { FontSize = 12, Margin = new Thickness(0, 8, 0, 0) };
     private GitHubUpdate? available;
     private bool busy;
 
     internal string? InstallerPath { get; private set; }
 
-    internal UpdateWindow(Window owner, GitHubUpdate? available, Action<GitHubUpdate?> report)
+    internal UpdateWindow(Window owner, GitHubUpdate? available, Action<GitHubUpdate?> report,
+        UpdatePreferences preferences, Action<bool> configure)
     {
         this.available = available;
+        this.preferences = preferences;
         this.report = report;
         Owner = owner;
-        Title = "FilePoint updates";
+        Title = "FilePoint Lite updates";
         Width = 438;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
@@ -52,6 +56,24 @@ internal sealed class UpdateWindow : Window
         panel.Children.Add(heading);
         panel.Children.Add(status);
         panel.Children.Add(progress);
+        var automatic = new CheckBox
+        {
+            Content = "Automatically check for updates", IsChecked = preferences.AutomaticChecks,
+            Margin = new Thickness(0, 20, 0, 0)
+        };
+        automatic.Click += (_, _) =>
+        {
+            try { configure(automatic.IsChecked == true); }
+            catch (Exception)
+            {
+                automatic.IsChecked = preferences.AutomaticChecks;
+                status.Text = "Windows couldn't save your update preference. Try again.";
+            }
+        };
+        panel.Children.Add(automatic);
+        lastChecked.Foreground = status.Foreground;
+        RefreshLastChecked();
+        panel.Children.Add(lastChecked);
 
         var footer = new DockPanel { Margin = new Thickness(0, 24, 0, 0), LastChildFill = false };
         var notes = new Button
@@ -97,6 +119,7 @@ internal sealed class UpdateWindow : Window
         status.Text = "Looking for the latest FilePoint release.";
         SetUpdate(await github.CheckAsync(GitHubUpdates.CurrentVersion, lifetime.Token));
         report(available);
+        RefreshLastChecked();
     }
 
     private async Task Download(GitHubUpdate update)
@@ -140,12 +163,15 @@ internal sealed class UpdateWindow : Window
         }
     }
 
+    private void RefreshLastChecked() => lastChecked.Text = preferences.LastChecked is { } checkedAt
+        ? $"Last checked {checkedAt.LocalDateTime:g}" : "Not checked yet";
+
     private void SetUpdate(GitHubUpdate? update)
     {
         available = update;
         heading.Text = update is null ? "FilePoint is up to date" : $"FilePoint {update.Version} is available";
         status.Text = update is null ? "You have the latest stable release." :
             "FilePoint will close during installation and reopen when the update is ready.";
-        action.Content = update is null ? "Check again" : "Install update";
+        action.Content = update is null ? "Check again" : "Update and restart";
     }
 }

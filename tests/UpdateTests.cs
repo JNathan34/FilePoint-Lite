@@ -12,6 +12,7 @@ internal static class UpdateTests
 {
     internal static async Task Run()
     {
+        TestPreferences();
         var fixture = new GitHubFixture();
         using var github = new GitHubUpdates(fixture, Architecture.X64);
         var update = await github.CheckAsync(new Version(1, 0, 0), CancellationToken.None);
@@ -46,6 +47,42 @@ internal static class UpdateTests
         Console.WriteLine("Passed stable version checks, anonymous GitHub updates, trusted download redirects and SHA-256 verification.");
     }
 
+    internal static async Task Live()
+    {
+        using var github = new GitHubUpdates();
+        var update = await github.CheckAsync(new Version(0, 0, 0), CancellationToken.None)
+            ?? throw new InvalidOperationException("No public release available.");
+        string setup = await github.DownloadAsync(update, CancellationToken.None);
+        Console.WriteLine($"Live public feed and SHA-256 verified download: {update.Version}, {update.AssetName}, {new FileInfo(setup).Length} bytes.");
+        File.Delete(setup);
+        Directory.Delete(Path.GetDirectoryName(setup)!);
+    }
+
+    private static void TestPreferences()
+    {
+        string directory = Directory.CreateTempSubdirectory("FilePoint-UpdateTests-").FullName;
+        string path = Path.Combine(directory, "updates.json");
+        try
+        {
+            var preferences = new UpdatePreferences(path);
+            Require(preferences.AutomaticChecks && preferences.LastChecked is null, "Default automatic update checks");
+            preferences.Configure(false);
+            preferences.Checked();
+            var reopened = new UpdatePreferences(path);
+            Require(!reopened.AutomaticChecks && reopened.LastChecked == preferences.LastChecked,
+                "Update preference and successful check survive restart");
+            reopened.Configure(true);
+            Require(new UpdatePreferences(path).AutomaticChecks, "Re-enable automatic update checks");
+            File.WriteAllText(path, "broken settings");
+            Require(new UpdatePreferences(path).AutomaticChecks, "Recover from malformed settings");
+        }
+        finally
+        {
+            foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
+            Directory.Delete(directory);
+        }
+    }
+
     private static async Task Reject<T>(Func<Task> work) where T : Exception
     {
         try { await work(); }
@@ -76,7 +113,7 @@ internal static class UpdateTests
 
             Require(request.Headers.Authorization is null, "Update checks and downloads are anonymous.");
 
-            if (uri.AbsolutePath == "/repos/JNathan34/FilePoint-Windows-Downloads/releases/latest")
+            if (uri.AbsolutePath == "/repos/JNathan34/FilePoint-Windows/releases/latest")
             {
                 Require(uri.Host == "api.github.com", "Unexpected GitHub API host");
                 var digest = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant();
@@ -91,7 +128,7 @@ internal static class UpdateTests
                 });
             }
 
-            Require(uri.AbsolutePath == "/JNathan34/FilePoint-Windows-Downloads/releases/download/v1.2.0/FilePoint-Setup-x64.exe" &&
+            Require(uri.AbsolutePath == "/JNathan34/FilePoint-Windows/releases/download/v1.2.0/FilePoint-Setup-x64.exe" &&
                 uri.Host == "github.com", "Public installer request");
             var response = new HttpResponseMessage(HttpStatusCode.Redirect);
             response.Headers.Location = new Uri(Redirect);

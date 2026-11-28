@@ -29,6 +29,11 @@ internal static class Program
             PerformanceTests.RunLive();
             return;
         }
+        if (args.Contains("--updates-live"))
+        {
+            UpdateTests.Live().GetAwaiter().GetResult();
+            return;
+        }
         var fixture = new Fixture();
         using var api = new FilePointApi(new Uri("https://filepoint.example"), fixture);
         try

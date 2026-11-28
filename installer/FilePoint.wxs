@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="FilePoint for Windows" Manufacturer="PlexPoint" Version="$(var.AppVersion)"
+  <Package Name="FilePoint Lite" Manufacturer="PlexPoint" Version="$(var.AppVersion)"
            UpgradeCode="2C42F829-8DEA-4D62-AE3A-5EB168765960" Scope="perUser" Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer version of FilePoint is already installed." Schedule="afterInstallExecute" />
     <MediaTemplate EmbedCab="yes" />
@@ -38,13 +38,14 @@
           <RemoveFile Id="PendingConnection" Name="connection.bin.tmp" On="uninstall" />
           <RemoveFile Id="SavedGitHubToken" Name="github.bin" On="uninstall" />
           <RemoveFile Id="PendingGitHubToken" Name="github.bin.tmp" On="uninstall" />
-          <RemoveFile Id="RemoveStartupShortcut" Directory="StartupFolder" Name="FilePoint for Windows.lnk" On="uninstall" />
+          <RemoveFile Id="RemoveLegacyStartupShortcut" Directory="StartupFolder" Name="FilePoint for Windows.lnk" On="uninstall" />
+          <RemoveFile Id="RemoveStartupShortcut" Directory="StartupFolder" Name="FilePoint Lite.lnk" On="uninstall" />
           <RemoveFolder Id="RemoveSettingsFolder" On="uninstall" />
         </Component>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="StartupFolder" />
-    <Feature Id="Main" Title="FilePoint for Windows" Level="1">
+    <Feature Id="Main" Title="FilePoint Lite" Level="1">
       <ComponentRef Id="Client" />
       <ComponentRef Id="ClientAssets" />
       <ComponentRef Id="ShellEntries" />
@@ -52,7 +53,8 @@
     </Feature>
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="ShellEntries" Guid="F54E2426-08DA-494C-9B38-FB24B51D91FB">
-        <Shortcut Id="StartFilePoint" Name="FilePoint for Windows"
+        <RemoveFile Id="RemoveLegacyStartShortcut" Directory="ProgramMenuFolder" Name="FilePoint for Windows.lnk" On="install" />
+        <Shortcut Id="StartFilePoint" Name="FilePoint Lite"
                   Target="[INSTALLFOLDER]FilePoint.Windows.exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="FilePointIcon" />
         <RegistryValue Root="HKCU" Key="Software\PlexPoint\FilePointWindows"

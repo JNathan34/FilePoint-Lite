@@ -2,14 +2,14 @@
   <img src="src/FilePoint.Windows/Assets/FilePoint.png" alt="FilePoint logo" width="84">
 </p>
 
-<h1 align="center">FilePoint for Windows</h1>
+<h1 align="center">FilePoint Lite</h1>
 
 <p align="center">
   Open your FilePoint folders and custom icons directly in Windows File Explorer.
 </p>
 
 <p align="center">
-  <a href="https://github.com/JNathan34/FilePoint-Windows-Downloads/releases/latest"><img src="https://img.shields.io/github/v/release/JNathan34/FilePoint-Windows-Downloads?label=Download%20FilePoint&color=2563eb&style=for-the-badge" alt="Download the latest release"></a>
+  <a href="https://github.com/JNathan34/FilePoint-Windows/releases/latest"><img src="https://img.shields.io/github/v/release/JNathan34/FilePoint-Windows?label=Download%20FilePoint&color=2563eb&style=for-the-badge" alt="Download the latest release"></a>
 </p>
 
 <p align="center">
@@ -17,12 +17,20 @@
   <a href="https://github.com/JNathan34/FilePoint-Server#configure-an-instance">Set up your server</a>
 </p>
 
-## Install FilePoint
+## Choose the right FilePoint app
+
+| Product | Purpose |
+| --- | --- |
+| **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-App)** | Full app for local files and FilePoint server files. |
+| **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Windows)** | Small tray app that adds server folders to Windows File Explorer. |
+| **[FilePoint Server](https://github.com/JNathan34/FilePoint-Server)** | Hosts your files and the browser interface. |
+
+## Install FilePoint Lite
 
 | Your PC | Download |
 | --- | --- |
-| **Snapdragon X Elite** or another Windows 11 ARM64 PC | [**Download ARM64 Setup**](https://github.com/JNathan34/FilePoint-Windows-Downloads/releases/latest/download/FilePoint-Setup-arm64.exe) |
-| **Intel or AMD** PC running Windows 10 or 11 | [**Download x64 Setup**](https://github.com/JNathan34/FilePoint-Windows-Downloads/releases/latest/download/FilePoint-Setup-x64.exe) |
+| **Snapdragon X Elite** or another Windows 11 ARM64 PC | [**Download ARM64 Setup**](https://github.com/JNathan34/FilePoint-Windows/releases/latest/download/FilePoint-Setup-arm64.exe) |
+| **Intel or AMD** PC running Windows 10 or 11 | [**Download x64 Setup**](https://github.com/JNathan34/FilePoint-Windows/releases/latest/download/FilePoint-Setup-x64.exe) |
 
 1. Run Setup and select **Install**. Setup downloads the matching signed Dokan driver if Windows needs it.
 2. Open FilePoint and enter your server URL, username, and password. FilePoint prompts for a verification code if your account requires one.
@@ -66,11 +74,11 @@
 
 ## Updates
 
-FilePoint checks GitHub automatically. You can also select **Updates** in the tray menu or in the app’s **⋯** menu. It downloads the installer for your PC and verifies its SHA-256 digest before opening Setup. GitHub downloads and updates work without an account or token.
+FilePoint checks GitHub at startup and every six hours. In **Updates**, you can turn automatic checks off and see when the last successful check ran. Manual checks remain available. You can also select **Updates** in the tray menu or in the app’s **⋯** menu. It downloads the installer for your PC and verifies its SHA-256 digest before opening Setup. Choose **Update and restart** to install it and reopen FilePoint automatically. Available updates also appear on the main window. GitHub downloads and updates work without an account or token.
 
 If you’re on version **1.3.0 or earlier**, quit FilePoint from the notification area and run the latest Setup once to switch to the public update feed.
 
-[Release notes, checksums, and standalone MSIs](https://github.com/JNathan34/FilePoint-Windows-Downloads/releases/latest)
+[Release notes, checksums, and standalone MSIs](https://github.com/JNathan34/FilePoint-Windows/releases/latest)
 
 <details>
 <summary>Advanced sign-in and installation</summary>

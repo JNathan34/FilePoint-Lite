@@ -180,4 +180,4 @@ jobs:
           Set-Content -LiteralPath $notesFile -Value $notes -Encoding utf8
           Get-Content artifacts/SHA256SUMS-x64.txt, artifacts/SHA256SUMS-arm64.txt |
               Set-Content artifacts/SHA256SUMS.txt -Encoding ascii
-          gh release create $tag artifacts/FilePoint-Setup-x64.exe artifacts/FilePoint-Setup-arm64.exe artifacts/FilePoint-Windows-x64.msi artifacts/FilePoint-Windows-arm64.msi artifacts/SHA256SUMS.txt --verify-tag --latest --title "FilePoint for Windows $version" --notes-file $notesFile
+          gh release create $tag artifacts/FilePoint-Setup-x64.exe artifacts/FilePoint-Setup-arm64.exe artifacts/FilePoint-Windows-x64.msi artifacts/FilePoint-Windows-arm64.msi artifacts/SHA256SUMS.txt --verify-tag --latest --title "FilePoint Lite $version" --notes-file $notesFile

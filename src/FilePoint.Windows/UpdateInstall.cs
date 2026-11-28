@@ -30,7 +30,7 @@ internal static class UpdateInstall
                 try { Wait-Process -InputObject $previous -Timeout 60 -ErrorAction Stop }
                 catch {
                     Add-Type -AssemblyName System.Windows.Forms
-                    [void][Windows.Forms.MessageBox]::Show('Close FilePoint and try the update again.', 'FilePoint update')
+                    [void][Windows.Forms.MessageBox]::Show('Close FilePoint and try the update again.', 'FilePoint Lite update')
                     exit 1
                 }
             }
@@ -40,7 +40,7 @@ internal static class UpdateInstall
                 switch ($setup.ExitCode) {
                     0 {}
                     1602 {}
-                    3010 { $message = 'Restart Windows to finish the FilePoint update.' }
+                    3010 { $message = 'Restart Windows to finish the FilePoint Lite update.' }
                     default { $message = "FilePoint Setup returned error $($setup.ExitCode)." }
                 }
             } catch {
@@ -48,14 +48,14 @@ internal static class UpdateInstall
             }
             if ($message) {
                 Add-Type -AssemblyName System.Windows.Forms
-                [void][Windows.Forms.MessageBox]::Show($message, 'FilePoint update')
+                [void][Windows.Forms.MessageBox]::Show($message, 'FilePoint Lite update')
                 if ($setup -and $setup.ExitCode -eq 3010) { exit 0 }
             }
             try {
                 Start-Process -FilePath $application -WorkingDirectory (Split-Path -LiteralPath $application) -ArgumentList '{{ReopenArgument}}'
             } catch {
                 Add-Type -AssemblyName System.Windows.Forms
-                [void][Windows.Forms.MessageBox]::Show('Windows could not reopen FilePoint. Open it from the Start menu.', 'FilePoint update')
+                [void][Windows.Forms.MessageBox]::Show('Windows could not reopen FilePoint. Open it from the Start menu.', 'FilePoint Lite update')
                 exit 1
             }
             """;

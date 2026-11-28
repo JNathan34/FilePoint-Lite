@@ -28,13 +28,13 @@ internal sealed class TrayMenu : ContextMenuStrip
         Padding = new Padding(0, 3, 0, 5);
         Items.Add(heading);
         Items.Add(new MenuDivider());
-        AddAction("Open FilePoint", MenuIcon.Open, open);
+        AddAction("Open FilePoint Lite", MenuIcon.Open, open);
         this.browse = AddAction("Open in File Explorer", MenuIcon.Folder, browse);
         this.updates = AddAction("Updates…", MenuIcon.Refresh, updates);
         recycleBin = AddAction("Recycle Bin", MenuIcon.Recycle, openRecycleBin);
         recovery = AddAction("Open Unsaved Uploads", MenuIcon.Folder, openRecovery);
         Items.Add(new MenuDivider());
-        this.quit = AddAction("Quit FilePoint", MenuIcon.Power, quit);
+        this.quit = AddAction("Quit FilePoint Lite", MenuIcon.Power, quit);
     }
 
     internal void RefreshState(string? mountPath, bool busy, Version? update, bool hasRecoveryFolder, bool hasRecycleBin)
@@ -181,7 +181,7 @@ internal sealed class TrayMenu : ContextMenuStrip
             {
                 DrawTile(e.Graphics, new Rectangle(Px(12), Px(7), Px(34), Px(34)), Px(10), Selection);
                 e.Graphics.DrawImage(logo, new Rectangle(Px(16), Px(11), Px(26), Px(26)));
-                TextRenderer.DrawText(e.Graphics, "FilePoint", titleFont, new Rectangle(Px(55), Px(5), e.Item.Width - Px(67), Px(21)),
+                TextRenderer.DrawText(e.Graphics, "FilePoint Lite", titleFont, new Rectangle(Px(55), Px(5), e.Item.Width - Px(67), Px(21)),
                     TextColor, TextFlags);
                 var statusColor = Connected ? Green : Muted;
                 DrawTile(e.Graphics, new Rectangle(Px(56), Px(31), Px(6), Px(6)), Px(6), statusColor);

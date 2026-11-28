@@ -1,11 +1,11 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
-  <Bundle Name="FilePoint for Windows" Manufacturer="PlexPoint" Version="$(var.AppVersion)"
+  <Bundle Name="FilePoint Lite" Manufacturer="PlexPoint" Version="$(var.AppVersion)"
           UpgradeCode="F2069E9C-0D6C-40FA-A8AF-5B43002311A1"
           IconSourceFile="$(var.PublishDir)\Assets\FilePoint.ico"
-          AboutUrl="https://github.com/JNathan34/FilePoint-Windows-Downloads"
-          UpdateUrl="https://github.com/JNathan34/FilePoint-Windows-Downloads/releases/latest">
+          AboutUrl="https://github.com/JNathan34/FilePoint-Windows"
+          UpdateUrl="https://github.com/JNathan34/FilePoint-Windows/releases/latest">
     <bal:Condition Condition="NativeMachine = $(var.NativeMachine)"
                    Message="This is the $(var.Architecture) installer. Download the Setup that matches your PC from FilePoint's GitHub Releases." />
     <BootstrapperApplication>

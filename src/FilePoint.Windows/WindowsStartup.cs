@@ -7,7 +7,17 @@ namespace FilePoint.Windows;
 internal static class WindowsStartup
 {
     internal const string Argument = "--startup";
-    private const string ShortcutName = "FilePoint for Windows.lnk";
+    private const string ShortcutName = "FilePoint Lite.lnk";
+    private static string LegacyPath => Path.Combine(Path.GetDirectoryName(GetShortcutPath())!, "FilePoint for Windows.lnk");
+
+    internal static void MigrateName()
+    {
+        if (File.Exists(LegacyPath))
+        {
+            if (!File.Exists(GetShortcutPath())) File.Move(LegacyPath, GetShortcutPath());
+            else File.Delete(LegacyPath);
+        }
+    }
 
     internal static bool IsEnabled => File.Exists(GetShortcutPath());
 
@@ -34,7 +44,7 @@ internal static class WindowsStartup
                 shortcut.TargetPath = executable;
                 shortcut.Arguments = Argument;
                 shortcut.WorkingDirectory = Path.GetDirectoryName(executable);
-                shortcut.Description = "Start FilePoint in the notification area";
+                shortcut.Description = "Start FilePoint Lite in the notification area";
                 shortcut.Save();
             }
             finally { Marshal.ReleaseComObject(shortcut); }

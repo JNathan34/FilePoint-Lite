@@ -22,6 +22,7 @@ internal partial class MainWindow : Window
     private readonly Icon appIcon = new(Path.Combine(AppContext.BaseDirectory, "Assets", "FilePoint.ico"));
     private readonly Forms.NotifyIcon tray;
     private readonly TrayMenu trayMenu;
+    private readonly UpdatePreferences updatePreferences = new();
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(6) };
     private readonly DispatcherTimer mountTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     private GitHubUpdate? availableUpdate;
@@ -39,13 +40,14 @@ internal partial class MainWindow : Window
     internal MainWindow()
     {
         InitializeComponent();
+        try { WindowsStartup.MigrateName(); } catch (Exception) { }
         Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(Path.Combine(
             AppContext.BaseDirectory, "Assets", "FilePoint.ico")));
         BrandLogo.Source = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri(Path.Combine(
             AppContext.BaseDirectory, "Assets", "FilePoint.png")));
         UiTheme.StyleCaption(this);
 
-        tray = new Forms.NotifyIcon { Icon = appIcon, Text = "FilePoint for Windows" };
+        tray = new Forms.NotifyIcon { Icon = appIcon, Text = "FilePoint Lite" };
         trayMenu = new TrayMenu(appIcon, ShowWindow, OpenDrive, ShowRecycleBin, QueueUpdates, () => { exitRequested = true; Close(); },
             () => OpenExternal(WritableFile.RecoveryPath));
         trayMenu.Opening += (_, _) => trayMenu.RefreshState(drive?.Path, busy || showingRecycleBin, availableUpdate?.Version,
@@ -114,7 +116,7 @@ internal partial class MainWindow : Window
 
     private void StartUpdateChecks()
     {
-        if (updateTimer.IsEnabled)
+        if (!updatePreferences.AutomaticChecks || updateTimer.IsEnabled)
             return;
         updateTimer.Start();
         _ = CheckForUpdate();
@@ -525,7 +527,7 @@ internal partial class MainWindow : Window
             {
                 notifiedVersion = update.Version;
                 recoveryPending = false;
-                tray.ShowBalloonTip(5000, "FilePoint update", $"Version {update.Version} is available.", Forms.ToolTipIcon.Info);
+                tray.ShowBalloonTip(5000, "FilePoint Lite update", $"Version {update.Version} is available.", Forms.ToolTipIcon.Info);
             }
         }
         catch (Exception)
@@ -540,9 +542,14 @@ internal partial class MainWindow : Window
 
     private void SetUpdate(GitHubUpdate? update)
     {
+        updatePreferences.Checked();
         availableUpdate = update;
+        UpdateNotice.Visibility = update is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateNotice.Content = update is null ? "Updates" : $"FilePoint {update.Version} is available - update and restart";
         MoreButton.ToolTip = update is null ? "Options" : $"Update {update.Version} available";
     }
+
+    private void OpenUpdates(object sender, RoutedEventArgs args) => QueueUpdates();
 
     private void QueueUpdates()
     {
@@ -555,7 +562,12 @@ internal partial class MainWindow : Window
         if (exitRequested || busy || showingUpdates || showingRecycleBin)
             return;
         ShowWindow();
-        var window = new UpdateWindow(this, availableUpdate, SetUpdate);
+        var window = new UpdateWindow(this, availableUpdate, SetUpdate, updatePreferences, enabled =>
+        {
+            updatePreferences.Configure(enabled);
+            if (enabled) StartUpdateChecks();
+            else updateTimer.Stop();
+        });
         showingUpdates = true;
         try
         {
@@ -577,7 +589,7 @@ internal partial class MainWindow : Window
         }
         catch (Exception error)
         {
-            MessageBox.Show($"Setup could not start. {error.Message}", "FilePoint update",
+            MessageBox.Show($"Setup could not start. {error.Message}", "FilePoint Lite update",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
