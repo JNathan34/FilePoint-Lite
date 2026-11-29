@@ -24,6 +24,8 @@
               <File Source="$(var.PublishDir)\Assets\DokanNet-LICENSE.txt" />
               <File Source="$(var.PublishDir)\Assets\MaterialSymbols-LICENSE.txt" />
               <File Source="$(var.PublishDir)\Assets\MaterialSymbolsOutlined.codepoints" />
+              <File Source="$(var.PublishDir)\Assets\MaterialSymbolsFilled.ttf" DefaultLanguage="1033" />
+              <File Source="$(var.PublishDir)\Assets\Content-icons.json" />
               <File Source="$(var.PublishDir)\Assets\MaterialSymbolsOutlined.ttf" DefaultLanguage="1033" />
               <RemoveFolder Id="RemoveAssets" On="uninstall" />
             </Component>

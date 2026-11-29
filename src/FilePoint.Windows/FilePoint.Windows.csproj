@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>FilePoint.Windows</AssemblyName>
     <ApplicationIcon>Assets\FilePoint.ico</ApplicationIcon>
-    <Version>1.4.21</Version>
+    <Version>1.4.22</Version>
     <Product>FilePoint Lite</Product>
     <Description>Connect FilePoint server folders to Windows File Explorer.</Description>
   </PropertyGroup>

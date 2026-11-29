@@ -51,7 +51,7 @@ internal static class Program
             "Capacity excludes folder aliases and sources outside the account");
         Require(DriveMount.PickPath(["C:\\"]) == "F:\\" && DriveMount.PickPath(["f:\\"]) == "P:\\",
             "F: is preferred with an available fallback");
-        Require(api.List("Test source", "/").Folders?.Length == 2, "Listing");
+        Require(api.List("Test source", "/").Folders?.Length == 3, "Listing");
         Require(api.List("Test source", "/").Files?[0].Size == 4096 && api.GetFileLength("Test source", "/file.txt") == 12,
             "File downloads report the true length rather than the listing's allocated size");
         Require(api.GetIcons("Home", "/").Icons?.ContainsKey("Test source") == true,
@@ -74,6 +74,14 @@ internal static class Program
         using var image = new MemoryStream(generated);
         var decoder = new IconBitmapDecoder(image, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         Require(decoder.Frames.Count == 4, "Multi-size Material icon");
+        var frame = decoder.Frames.Single(frame => frame.PixelWidth == 32);
+        byte[] centre = new byte[4]; frame.CopyPixels(new System.Windows.Int32Rect(16, 18, 1, 1), centre, 4, 0);
+        Require(centre[3] > 200, "Default folders use the same filled body as FilePoint Web");
+        using (var policy = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Assets", "Content-icons.json"))))
+        {
+            var root = policy.RootElement;
+            Require(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", root.GetProperty("font").GetString()!)))) == root.GetProperty("sha256").GetString(), "Content font matches the Desktop/Lite shared manifest");
+        }
         var ico = icons.Load(api.GetIcons("Test source", "/").Icons!["ICO folder"], api);
         Require(ico.SequenceEqual(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", "FilePoint.ico"))),
             "Original ICO bytes");
@@ -141,13 +149,14 @@ internal static class Program
         Require(File.ReadAllText(Path.Combine(source, "FILE.txt")) == "0123456789AB",
             "File open through Windows when the listing reports allocated size");
         string folder = Path.Combine(source, "My folder");
-        Require(File.GetAttributes(folder).HasFlag(FileAttributes.ReadOnly), "Explorer processes folder metadata");
+        Require(File.GetAttributes(folder).HasFlag(FileAttributes.System), "Explorer processes folder metadata without a read-only directory flag");
         string ini = Path.Combine(folder, "desktop.ini");
         Require(File.GetAttributes(ini).HasFlag(FileAttributes.System), "Synthetic metadata attributes");
         var choice = new IconChoice("folder", null);
         Require(File.ReadAllText(ini).Contains(FolderIcons.FileName(choice)), "Synthetic desktop.ini contents");
         Require(File.ReadAllBytes(Path.Combine(folder, FolderIcons.FileName(choice))).Length > 100, "Synthetic ICO contents");
         CheckShellIcon(folder, FolderIcons.FileName(choice));
+        CheckShellIcon(Path.Combine(source, "Plain folder"), FolderIcons.FileName(new IconChoice("folder", null)));
         CheckShellIcon(Path.Combine(folder, "Nested folder"), FolderIcons.FileName(new IconChoice("person", null)));
         var icoChoice = api.GetIcons("Test source", "/").Icons!["ICO folder"];
         CheckShellIcon(Path.Combine(source, "ICO folder"), FolderIcons.FileName(icoChoice));
@@ -286,7 +295,7 @@ internal static class Program
                 "/api/resources" when HomeScope == "/Connected devices/USB Drive" &&
                     uri.Query == "?source=Home&path=%2F" => Text("""{"files":[{"name":"portable.txt","size":4096}]}"""),
                 "/api/resources" when uri.Query == "?source=Test%20source&path=%2F" => Text("""
-                    {"folders":[{"name":"My folder"},{"name":"ICO folder"}],"files":[{"name":"file.txt","size":4096}]}
+                    {"folders":[{"name":"My folder"},{"name":"ICO folder"},{"name":"Plain folder"}],"files":[{"name":"file.txt","size":4096}]}
                     """),
                 "/api/resources" when uri.Query == "?source=Test%20source&path=%2FMy%20folder" =>
                     Text("""{"folders":[{"name":"Nested folder"}]}"""),

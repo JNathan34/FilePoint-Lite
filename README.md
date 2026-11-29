@@ -103,4 +103,4 @@ Install Dokan to run the native mount and Explorer checks with `dotnet run --pro
 
 To publish a release, set the three-part version in `src/FilePoint.Windows/FilePoint.Windows.csproj` and push the matching `vX.Y.Z` tag. GitHub Actions builds both installers, tests fresh installs on x64 and ARM64, tests an x64 upgrade, and publishes the assets in this repository.
 
-The app uses [Dokan.NET](https://github.com/dokan-dev/dokan-dotnet) and [Material Symbols Outlined](https://github.com/google/material-design-icons/tree/master/variablefont). Their license notices are bundled in `src/FilePoint.Windows/Assets/`.
+The app uses [Dokan.NET](https://github.com/dokan-dev/dokan-dotnet) and [Material Symbols Outlined](https://github.com/google/material-design-icons/tree/master/variablefont). Content symbols use the same pinned filled web-font variant as FilePoint Desktop; the asset policy is recorded in `Assets/Content-icons.json`. Their license notices are bundled in `src/FilePoint.Windows/Assets/`.

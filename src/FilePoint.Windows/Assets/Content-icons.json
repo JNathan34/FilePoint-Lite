@@ -1,0 +1,15 @@
+{
+  "source": "https://files.plexpoint.uk/public/static/fonts/material-symbols.woff2",
+  "sourceSha256": "9f8e94f0b45dedf9a6a71d1a942e1e2d1b865d430a1a2f62f0bda391042d1a4f",
+  "font": "MaterialSymbolsFilled.ttf",
+  "sha256": "5bbc0d6de7b4d6eb73d4ffa78db70c918f1716a35e0231ea79803e53e380be6c",
+  "axes": {
+    "FILL": 1,
+    "wght": 500,
+    "GRAD": 0,
+    "opsz": 24
+  },
+  "color": "#2196F3",
+  "glyphScale": 0.82,
+  "reference": "FilePoint Web foldericons/client.js content and sidebar Material icon styles"
+}

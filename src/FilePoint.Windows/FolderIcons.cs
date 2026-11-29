@@ -31,7 +31,7 @@ internal sealed class FolderIcons
 
     internal static string FileName(IconChoice choice)
     {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(choice.Material ?? choice.Url ?? ""));
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(choice.Material is { } symbol ? "content-v1\n" + symbol : choice.Url ?? ""));
         return $".filepoint-icon-{Convert.ToHexStringLower(hash.AsSpan(0, 8))}.ico";
     }
 
@@ -84,7 +84,7 @@ internal sealed class FolderIcons
 
     private byte[] RenderMaterial(int codePoint)
     {
-        var typeface = new GlyphTypeface(new Uri(Path.Combine(assetPath, "MaterialSymbolsOutlined.ttf")));
+        var typeface = new GlyphTypeface(new Uri(Path.Combine(assetPath, "MaterialSymbolsFilled.ttf")));
         if (!typeface.CharacterToGlyphMap.TryGetValue(codePoint, out ushort glyph))
             throw new FileNotFoundException("The bundled font does not contain this symbol.");
 
@@ -92,11 +92,11 @@ internal sealed class FolderIcons
         {
             var geometry = typeface.GetGlyphOutline(glyph, 100, 100);
             Rect bounds = geometry.Bounds;
-            double scale = size * .73 / Math.Max(bounds.Width, bounds.Height);
+            double scale = size * .82 / Math.Max(bounds.Width, bounds.Height);
             drawing.PushTransform(new TranslateTransform((size - bounds.Width * scale) / 2 - bounds.X * scale,
                 (size - bounds.Height * scale) / 2 - bounds.Y * scale));
             drawing.PushTransform(new ScaleTransform(scale, scale));
-            drawing.DrawGeometry(Brushes.DodgerBlue, null, geometry);
+            drawing.DrawGeometry(new SolidColorBrush(Color.FromRgb(33, 150, 243)), null, geometry);
             drawing.Pop();
             drawing.Pop();
         }));

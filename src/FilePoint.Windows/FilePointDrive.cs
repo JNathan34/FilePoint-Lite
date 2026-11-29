@@ -44,8 +44,10 @@ internal sealed class FilePointDrive : IDokanOperations
         // Share the authoritative download length across Explorer's repeated opens of
         // one listing. A refreshed/invalidated directory creates fresh nodes and lengths.
         internal Lazy<long>? ExactLength { get; set; }
+        // System enables desktop.ini without the ReadOnly flag that blocks
+        // Win32 directory deletion. Write permissions still come from the source.
         internal FileAttributes Attributes => Directory
-            ? FileAttributes.Directory | (Icon is null ? 0 : FileAttributes.ReadOnly) |
+            ? FileAttributes.Directory | (Icon is null ? 0 : FileAttributes.System) |
               (Hidden ? FileAttributes.Hidden : 0)
             : Data is not null && !VisibleShortcut ? VirtualAttributes :
               FileAttributes.ReadOnly | (Hidden ? FileAttributes.Hidden : 0);
@@ -681,7 +683,7 @@ internal sealed class FilePointDrive : IDokanOperations
                 return;
             var entry = new Node(item.Name, folder.Source, folder.Path.TrimEnd('/') + "/" + item.Name,
                 ChildPath(folder, item.Name), directory, Math.Max(item.Size, 0), item.Modified,
-                item.Hidden || hidden.Contains(item.Name), directory ? FindIcon(manifest, item.Name) : null,
+                item.Hidden || hidden.Contains(item.Name), directory ? FindIcon(manifest, item.Name) ?? new IconChoice("folder", null) : null,
                 IconScope: folder.IconScope);
             if (!directory)
             {
@@ -732,6 +734,7 @@ internal sealed class FilePointDrive : IDokanOperations
                 string iconScope = scope.Scope?.Trim('/') ?? "";
                 var choice = iconScope.Length == 0 && home?.Icons is not null
                     ? FindIcon(home, scope.Name) : ReadSourceRootIcon(scope.Name, iconScope);
+                choice ??= new IconChoice(home?.Storage?.GetValueOrDefault(scope.Name)?.Category == "drive" ? "hard_drive" : "folder", null);
                 return new Node(scope.Name, scope.Name, "/", @"\" + scope.Name,
                     true, 0, DateTimeOffset.UnixEpoch, false, choice, IconScope: iconScope);
             })
