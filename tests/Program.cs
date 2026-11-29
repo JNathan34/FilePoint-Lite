@@ -135,7 +135,7 @@ internal static class Program
         string usb = Path.Combine(devices, "USB Drive");
         Require(Directory.GetDirectories(devices).Length == 2 && !Directory.Exists(Path.Combine(devices, "Locked USB")),
             "Only ready devices appear in Explorer");
-        CheckShellIcon(devices, FolderIcons.FileName(new IconChoice("devices", null)));
+        CheckShellIcon(devices, FolderIcons.FileName(new IconChoice(null, "/__foldericons/device-icon?kind=device")));
         CheckShellIcon(usb, FolderIcons.FileName(new IconChoice(null, "/__foldericons/device-icon?kind=usb")));
         Require(File.ReadAllText(Path.Combine(usb, "PORTABLE.txt")) == "0123456789AB", "Open a device file through Explorer");
         fixture.DeviceAttached = false;

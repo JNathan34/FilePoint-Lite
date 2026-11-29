@@ -745,7 +745,7 @@ internal sealed class FilePointDrive : IDokanOperations
             !sources.Any(source => NameComparer.Equals(source.Name, DevicesFolder)))
         {
             sources.Add(new Node(DevicesFolder, "Home", "/", ChildPath(root, DevicesFolder), true, 0,
-                DateTimeOffset.UnixEpoch, false, FindIcon(home, DevicesFolder) ?? new IconChoice("devices", null),
+                DateTimeOffset.UnixEpoch, false, FindIcon(home, DevicesFolder) ?? new IconChoice(null, "/__foldericons/device-icon?kind=device"),
                 IconScope: homeScope, IsDeviceGroup: true));
         }
 
