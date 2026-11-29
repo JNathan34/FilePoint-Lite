@@ -19,11 +19,12 @@
 
 ## Choose the right FilePoint app
 
-| Product | Purpose |
-| --- | --- |
-| **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-App)** | Full app for local files and FilePoint server files. |
-| **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Windows)** | Small tray app that adds server folders to Windows File Explorer. |
-| **[FilePoint Server](https://github.com/JNathan34/FilePoint-Server)** | Hosts your files and the browser interface. |
+| Icon | Product | Purpose |
+| --- | --- | --- |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Server.png" width="40" height="40" alt=""> | **[FilePoint Server](https://github.com/JNathan34/FilePoint-Server)** | Hosts and manages files on the server. |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Web.png" width="40" height="40" alt=""> | **[FilePoint Web](https://github.com/JNathan34/FilePoint-Server#filepoint-web)** | Browser-based file management. |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Lite.png" width="40" height="40" alt=""> | **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Windows)** | Lightweight Windows File Explorer integration. |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Desktop.png" width="40" height="40" alt=""> | **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-App)** | Full standalone File Explorer replacement. |
 
 ## Install FilePoint Lite
 

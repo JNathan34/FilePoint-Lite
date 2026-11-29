@@ -5,10 +5,10 @@
     <Font Id="2" Height="-12" Weight="400" Foreground="202020" Background="FFFFFF">Segoe UI</Font>
     <Font Id="3" Height="-11" Weight="400" Foreground="606060" Background="F0F0F0">Segoe UI</Font>
 
-    <Window Width="500" Height="360" HexStyle="100a0000" FontId="0" Caption="FilePoint Setup" IconFile="setup.ico">
+    <Window Width="500" Height="360" HexStyle="100a0000" FontId="0" Caption="FilePoint Lite Setup" IconFile="setup.ico">
         <ImageControl X="451" Y="10" Width="34" Height="34" ImageFile="logo.png" Visible="yes" />
         <Static X="0" Y="57" Width="500" Height="2" Visible="yes" />
-        <Label X="9" Y="-41" Width="153" Height="12" FontId="3" DisablePrefix="yes" Visible="yes">FilePoint Setup [WixBundleVersion]</Label>
+        <Label X="9" Y="-41" Width="153" Height="12" FontId="3" DisablePrefix="yes" Visible="yes">FilePoint Lite Setup [WixBundleVersion]</Label>
         <Static X="164" Y="-46" Width="326" Height="2" Visible="yes" />
 
         <Page Name="Loading">
@@ -19,9 +19,9 @@
 
         <Page Name="Install">
             <ImageControl X="0" Y="0" Width="500" Height="57" ImageFile="header.png" />
-            <Label X="16" Y="7" Width="412" Height="17" FontId="1" DisablePrefix="yes">Ready to install FilePoint</Label>
-            <Label X="22" Y="26" Width="412" Height="18" FontId="2" DisablePrefix="yes">Add FilePoint to Windows File Explorer.</Label>
-            <Label X="23" Y="78" Width="454" Height="43" FontId="0" DisablePrefix="yes">Select Install to set up FilePoint for your Windows account. Setup will download the required Windows driver if it is missing.</Label>
+            <Label X="16" Y="7" Width="412" Height="17" FontId="1" DisablePrefix="yes">Ready to install FilePoint Lite</Label>
+            <Label X="22" Y="26" Width="412" Height="18" FontId="2" DisablePrefix="yes">Add FilePoint Lite to Windows File Explorer.</Label>
+            <Label X="23" Y="78" Width="454" Height="43" FontId="0" DisablePrefix="yes">Select Install to set up FilePoint Lite for your Windows account. Setup will download the required Windows driver if it is missing.</Label>
             <Button Name="InstallButton" X="-98" Y="-11" Width="80" Height="23" FontId="0" HexStyle="01" TabStop="yes">&amp;Install</Button>
             <Button Name="InstallCancelButton" X="-12" Y="-11" Width="80" Height="23" FontId="0" TabStop="yes">
                 <Text>&amp;Cancel</Text>
@@ -32,9 +32,9 @@
         <Page Name="Progress">
             <ImageControl X="0" Y="0" Width="500" Height="57" ImageFile="header.png" />
             <Label X="16" Y="7" Width="412" Height="17" FontId="1" DisablePrefix="yes">
-                <Text>Installing FilePoint</Text>
-                <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">Removing FilePoint</Text>
-                <Text Condition="WixBundleAction = 8">Repairing FilePoint</Text>
+                <Text>Installing FilePoint Lite</Text>
+                <Text Condition="WixBundleAction = 3 OR WixBundleAction = 4">Removing FilePoint Lite</Text>
+                <Text Condition="WixBundleAction = 8">Repairing FilePoint Lite</Text>
                 <Text Condition="WixBundleAction = 2">Preparing setup files</Text>
             </Label>
             <Label X="22" Y="26" Width="412" Height="18" FontId="2" DisablePrefix="yes">Please wait while Setup finishes.</Label>
@@ -60,7 +60,7 @@
                 <Text>&amp;Finish</Text>
                 <CloseWindowAction />
             </Button>
-            <Button Name="LaunchButton" X="-98" Y="-11" Width="104" Height="23" FontId="0" TabStop="yes" HideWhenDisabled="yes">&amp;Open FilePoint</Button>
+            <Button Name="LaunchButton" X="-98" Y="-11" Width="104" Height="23" FontId="0" TabStop="yes" HideWhenDisabled="yes">&amp;Open FilePoint Lite</Button>
             <Button Name="SuccessRestartButton" X="-98" Y="-11" Width="104" Height="23" FontId="0" TabStop="yes" HideWhenDisabled="yes">&amp;Restart</Button>
             <Hypertext X="23" Y="120" Width="454" Height="20" FontId="0" TabStop="yes" VisibleCondition="WixBundleLog">&lt;a href=&quot;[WixBundleLog]&quot;&gt;Show details&lt;/a&gt;</Hypertext>
         </Page>
@@ -95,7 +95,7 @@
         <Page Name="Help">
             <ImageControl X="0" Y="0" Width="500" Height="57" ImageFile="header.png" />
             <Label X="16" Y="7" Width="412" Height="17" FontId="1" DisablePrefix="yes">Setup help</Label>
-            <Label X="22" Y="26" Width="412" Height="18" FontId="2" DisablePrefix="yes">Command-line options for FilePoint Setup.</Label>
+            <Label X="22" Y="26" Width="412" Height="18" FontId="2" DisablePrefix="yes">Command-line options for FilePoint Lite Setup.</Label>
             <Label X="23" Y="78" Width="454" Height="156" FontId="0" DisablePrefix="yes">#(loc.HelpText)</Label>
             <Button Name="HelpCloseButton" X="-12" Y="-11" Width="80" Height="23" FontId="0" HexStyle="01" TabStop="yes">
                 <Text>&amp;Close</Text>
