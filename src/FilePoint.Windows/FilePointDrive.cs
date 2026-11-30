@@ -317,6 +317,7 @@ internal sealed class FilePointDrive : IDokanOperations
             {
                 lock (open)
                 {
+                    using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 0, 10_000);
                     local.Data.Position = offset;
                     transferred = local.Data.Read(buffer);
                 }
@@ -582,6 +583,7 @@ internal sealed class FilePointDrive : IDokanOperations
                 {
                     if (!ReserveWriter(open))
                         return DokanResult.SharingViolation;
+                    using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 0, 10_000);
                     local.Resize(length);
                 }
             }

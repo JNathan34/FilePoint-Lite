@@ -20,7 +20,6 @@ internal sealed class WritableFile : IDisposable
     private byte[]? chunk;
     private bool deferUpload;
     private bool needsOriginal;
-    private readonly Action keepAlive;
     private readonly FileStream data;
     private readonly long originalLength;
 
@@ -35,7 +34,7 @@ internal sealed class WritableFile : IDisposable
         this.api = api;
         this.source = source;
         this.path = path;
-        this.keepAlive = keepAlive;
+        keepAlive();
         upload = api.BeginWrite(source, path, exists);
         revision = upload.Revision;
         string folder = Path.Combine(RecoveryPath, Guid.NewGuid().ToString("N"));
@@ -71,7 +70,6 @@ internal sealed class WritableFile : IDisposable
         long length = originalLength;
         for (long offset = 0; offset < length;)
         {
-            keepAlive();
             byte[] bytes = api.Read(source, path, length, offset, (int)Math.Min(ChunkSize, length - offset));
             data.Position = offset;
             data.Write(bytes);
