@@ -294,7 +294,7 @@ internal sealed class FilePointDrive : IDokanOperations
             if (open?.Writable is { } local)
             {
                 lock (open)
-                    item = item with { Length = local.Data.Length };
+                    item = item with { Length = local.Length };
             }
             information = Info(item);
             return DokanResult.Success;
@@ -446,7 +446,8 @@ internal sealed class FilePointDrive : IDokanOperations
                 // Dokan can deliver paging writes after Cleanup for memory-mapped files.
                 if (!ReserveWriter(open))
                     return DokanResult.SharingViolation;
-                local.Write(buffer, info.WriteToEndOfFile ? local.Data.Length : offset,
+                using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 0, 10_000);
+                local.Write(buffer, info.WriteToEndOfFile ? local.Length : offset,
                     () => info.TryResetTimeout(60_000));
                 written = buffer.Length;
             }
@@ -510,16 +511,15 @@ internal sealed class FilePointDrive : IDokanOperations
                 string leaf = target[(targetSeparator + 1)..];
                 if (!parent.Directory || !ValidName(leaf) || !IsWritable(parent))
                     return DokanResult.AccessDenied;
-                // A Shell cross-source move copies first and sends the original to FilePoint's Recycle Bin.
-                if (node.Source != parent.Source)
-                    return CanRecycle(node) ? NtStatus.NotSameDevice : DokanResult.AccessDenied;
+                if (node.Source != parent.Source && !CanRecycle(node))
+                    return DokanResult.AccessDenied;
                 string targetWindowsPath = ChildPath(parent, leaf);
                 bool sameName = NameComparer.Equals(node.WindowsPath, targetWindowsPath);
                 var destination = sameName ? null : Children(parent).FirstOrDefault(child => NameComparer.Equals(child.Name, leaf));
                 if (destination is not null && (!replace || destination.Directory || !IsWritable(destination)))
                     return DokanResult.FileExists;
                 string targetPath = destination?.Path ?? parent.Path.TrimEnd('/') + "/" + leaf;
-                if (targetPath == node.Path)
+                if (node.Source == parent.Source && targetPath == node.Path)
                     return DokanResult.Success;
                 bool reserveSource = !open.WriterReserved;
                 if (reserveSource && !writers.TryAdd(node.WindowsPath, 0))
@@ -534,9 +534,21 @@ internal sealed class FilePointDrive : IDokanOperations
                 {
                     if (open.Writable is { } local)
                         Save(open, local, info);
-                    var moved = api.Rename(node.Source, node.Path, targetPath, replace: destination is not null);
-                    open.Writable?.Renamed(targetPath, moved.Revision);
-                    open.Node = node with { Name = destination?.Name ?? leaf, Path = targetPath, WindowsPath = targetWindowsPath };
+                    using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 0, 10_000);
+                    if (node.Source == parent.Source)
+                    {
+                        var moved = api.Rename(node.Source, node.Path, targetPath, replace: destination is not null);
+                        open.Writable?.Renamed(parent.Source, targetPath, moved.Revision);
+                    }
+                    else
+                    {
+                        api.Move(node.Source, node.Path, parent.Source, targetPath, replace: destination is not null);
+                        if (open.Writable is { } writable)
+                            writable.Moved(parent.Source, targetPath);
+                    }
+                    open.Node = node with { Name = destination?.Name ?? leaf, Source = parent.Source,
+                        Path = targetPath, WindowsPath = targetWindowsPath, IconScope = parent.IconScope };
+                    open.Block = null;
                     directories.TryRemove(node.WindowsPath[..node.WindowsPath.LastIndexOf('\\')], out _);
                     directories.TryRemove(parent.WindowsPath, out _);
                     if (node.Directory)
@@ -566,7 +578,7 @@ internal sealed class FilePointDrive : IDokanOperations
         {
             lock (open)
             {
-                if (!allocation || length < local.Data.Length)
+                if (!allocation || length < local.Length)
                 {
                     if (!ReserveWriter(open))
                         return DokanResult.SharingViolation;
@@ -608,6 +620,7 @@ internal sealed class FilePointDrive : IDokanOperations
 
     private void Save(OpenFile open, WritableFile local, IDokanFileInfo info)
     {
+        using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 0, 10_000);
         local.Save(() => info.TryResetTimeout(60_000));
         string path = open.Node.WindowsPath;
         directories.TryRemove(path[..path.LastIndexOf('\\')], out _);

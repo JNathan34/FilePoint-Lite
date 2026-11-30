@@ -10,7 +10,7 @@ internal sealed class WritableFile : IDisposable
     private const int ChunkSize = 4 * 1024 * 1024;
     internal static string RecoveryPath => Path.Combine(ExplorerIntegration.DataPath, "Unsaved Uploads");
     private readonly FilePointApi api;
-    private readonly string source;
+    private string source;
     private string path;
     private NativeUpload? upload;
     private string? revision;
@@ -19,9 +19,14 @@ internal sealed class WritableFile : IDisposable
     private long uploadedLength;
     private byte[]? chunk;
     private bool deferUpload;
+    private bool needsOriginal;
+    private readonly Action keepAlive;
+    private readonly FileStream data;
+    private readonly long originalLength;
 
     internal string LocalPath { get; }
-    internal FileStream Data { get; }
+    internal long Length => needsOriginal ? originalLength : data.Length;
+    internal FileStream Data { get { EnsureOriginal(); return data; } }
     internal bool IsNew => revision is null;
 
     internal WritableFile(FilePointApi api, string source, string path, string name,
@@ -30,6 +35,7 @@ internal sealed class WritableFile : IDisposable
         this.api = api;
         this.source = source;
         this.path = path;
+        this.keepAlive = keepAlive;
         upload = api.BeginWrite(source, path, exists);
         revision = upload.Revision;
         string folder = Path.Combine(RecoveryPath, Guid.NewGuid().ToString("N"));
@@ -37,17 +43,13 @@ internal sealed class WritableFile : IDisposable
         try
         {
             Directory.CreateDirectory(folder);
-            Data = new FileStream(LocalPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
+            data = new FileStream(LocalPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
             if (exists && !truncate)
             {
-                long length = upload.Length;
-                for (long offset = 0; offset < length;)
-                {
-                    keepAlive();
-                    byte[] bytes = api.Read(source, path, length, offset, (int)Math.Min(1024 * 1024, length - offset));
-                    Data.Write(bytes);
-                    offset += bytes.Length;
-                }
+                // Shell opens move sources with write access. Do not download their
+                // contents until an application actually reads or changes the data.
+                originalLength = upload.Length;
+                needsOriginal = true;
             }
             dirty = !exists || truncate;
             if (exists && !truncate)
@@ -55,11 +57,28 @@ internal sealed class WritableFile : IDisposable
         }
         catch
         {
-            Data?.Dispose();
+            data?.Dispose();
             TryCancel();
             RemoveLocalCopy();
             throw;
         }
+    }
+
+    private void EnsureOriginal()
+    {
+        if (!needsOriginal) return;
+        long position = data.Position;
+        long length = originalLength;
+        for (long offset = 0; offset < length;)
+        {
+            keepAlive();
+            byte[] bytes = api.Read(source, path, length, offset, (int)Math.Min(ChunkSize, length - offset));
+            data.Position = offset;
+            data.Write(bytes);
+            offset += bytes.Length;
+        }
+        data.Position = position;
+        needsOriginal = false;
     }
 
     internal void Write(byte[] data, long offset, Action keepAlive)
@@ -91,6 +110,11 @@ internal sealed class WritableFile : IDisposable
 
     internal void Resize(long length)
     {
+        // Explorer repeats the final EOF after flushing. Marking that no-op dirty
+        // would upload the complete file a second time during Cleanup.
+        if (length == Length) return;
+        if (length == 0) needsOriginal = false;
+        else EnsureOriginal();
         dirty = true;
         Data.SetLength(length);
         writtenPrefix = Math.Min(writtenPrefix, length);
@@ -159,16 +183,27 @@ internal sealed class WritableFile : IDisposable
 
     internal void Discard() => dirty = false;
 
-    internal void Renamed(string newPath, string newRevision)
+    internal void Renamed(string newSource, string newPath, string newRevision)
     {
         TryCancel();
+        source = newSource;
         path = newPath;
         revision = newRevision;
     }
 
+    internal void Moved(string newSource, string newPath)
+    {
+        TryCancel();
+        source = newSource;
+        path = newPath;
+        var current = api.BeginWrite(source, path, true);
+        revision = current.Revision;
+        api.CancelWrite(current.Upload);
+    }
+
     public void Dispose()
     {
-        Data.Dispose();
+        data.Dispose();
         TryCancel();
         if (!dirty)
             RemoveLocalCopy();

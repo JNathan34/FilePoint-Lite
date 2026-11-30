@@ -22,6 +22,7 @@ internal static class WriteTests
         using var fixture = new WriteServer();
         using var api = new FilePointApi(new Uri("https://filepoint.example"), fixture);
         api.UseToken("fixture.header.signature");
+        CheckTransferCallbacks(api, fixture);
         var recovery = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var failedDelete = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var account = api.GetAccount();
@@ -135,9 +136,12 @@ internal static class WriteTests
             Directory.Move(copied, renamedFolder);
             Require(fixture.Files.ContainsKey("/Renamed project/notes.txt"), "Rename a populated folder within the same source");
             string archive = Path.Combine(mount.Path, "Archive");
+            int readsBeforeMove = fixture.Downloads, uploadsBeforeMove = fixture.UploadedBytes;
             FileSystem.MoveFile(notes, Path.Combine(archive, "notes.txt"), UIOption.OnlyErrorDialogs);
             Await(() => fixture.Files.ContainsKey("/@Archive/notes.txt") && !fixture.Files.ContainsKey("/Project/notes.txt"),
                 "Move a file between two FilePoint sources in the Shell");
+            Require(fixture.Downloads == readsBeforeMove && fixture.UploadedBytes == uploadsBeforeMove,
+                "A cross-source Shell move transfers no file contents through the PC");
             FileSystem.MoveDirectory(renamedFolder, Path.Combine(archive, "Project copy"), UIOption.OnlyErrorDialogs);
             Await(() => fixture.Files.ContainsKey("/@Archive/Project copy/notes.txt") && !fixture.Folders.ContainsKey("/Renamed project"),
                 "Move a populated folder between two FilePoint sources in the Shell");
@@ -163,6 +167,31 @@ internal static class WriteTests
         finally { File.Delete(local); }
     }
 
+    private static void CheckTransferCallbacks(FilePointApi api, WriteServer fixture)
+    {
+        int reads = fixture.Downloads;
+        using (var moveSource = new WritableFile(api, "Documents", "/existing.txt", "existing.txt", true, false, () => { }))
+        {
+            Require(moveSource.Length == 3 && fixture.Downloads == reads,
+                "Opening a writable move source and querying its length must not download its contents");
+            moveSource.Save(() => { });
+            Require(fixture.Downloads == reads, "Closing an unchanged move source must not download it");
+        }
+        byte[] bytes = new byte[8 * 1024 * 1024 + 17];
+        new Random(12).NextBytes(bytes);
+        using (var upload = new WritableFile(api, "Documents", "/final-eof.bin", "final-eof.bin", false, true, () => { }))
+        {
+            upload.Write(bytes, 0, () => { });
+            upload.Save(() => { });
+            int uploaded = fixture.UploadedBytes;
+            upload.Resize(bytes.Length);
+            upload.Save(() => { });
+            Require(fixture.UploadedBytes == uploaded && fixture.Files["/final-eof.bin"].SequenceEqual(bytes),
+                "A repeated final EOF after flush must not upload the file twice");
+        }
+        fixture.Files.TryRemove("/final-eof.bin", out _);
+    }
+
     private static void Await(Func<bool> complete, string description) =>
         Require(SpinWait.SpinUntil(complete, TimeSpan.FromSeconds(12)), description);
 
@@ -184,6 +213,7 @@ internal static class WriteTests
         internal ConcurrentDictionary<string, byte[]> Recycled { get; } = new();
         internal bool RecycleAvailable { get; set; } = true;
         internal bool RejectRecycle { get; set; }
+        internal int Downloads, UploadedBytes;
         internal long StagedLength(string path) =>
             staging.Values.Single(item => item.Path == path).Data.Length;
 
@@ -234,6 +264,25 @@ internal static class WriteTests
                     return new(HttpStatusCode.NotFound);
                 return Json(new { recycled = new[] { new { id = "recycled-item", source = query["source"], path } } });
             }
+            if (uri.AbsolutePath == "/api/resources" && request.Method == HttpMethod.Patch)
+            {
+                using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                var item = body.RootElement.GetProperty("items")[0];
+                string from = (item.GetProperty("fromSource").GetString() == "Archive" ? "/@Archive" : "") + item.GetProperty("fromPath").GetString();
+                string to = (item.GetProperty("toSource").GetString() == "Archive" ? "/@Archive" : "") + item.GetProperty("toPath").GetString();
+                if (Folders.TryRemove(from, out _))
+                {
+                    Folders[to] = 0;
+                    foreach (var child in Files.Where(child => child.Key.StartsWith(from + "/", StringComparison.Ordinal)).ToArray())
+                    {
+                        Files[to + child.Key[from.Length..]] = child.Value;
+                        Files.TryRemove(child.Key, out _);
+                    }
+                }
+                else if (Files.TryRemove(from, out var moved)) Files[to] = moved;
+                else return Json(new { succeeded = Array.Empty<object>(), failed = new[] { new { message = "missing source" } } }, HttpStatusCode.MultiStatus);
+                return Json(new { succeeded = new[] { item.Clone() }, failed = Array.Empty<object>() });
+            }
             if (uri.AbsolutePath == "/api/resources")
             {
                 string directory = prefix + query["path"]!.TrimEnd('/') + "/";
@@ -249,6 +298,7 @@ internal static class WriteTests
             {
                 if (request.Method == HttpMethod.Head)
                     return new(HttpStatusCode.OK) { Content = new ByteArrayContent([]) { Headers = { ContentLength = bytes.Length } } };
+                Interlocked.Increment(ref Downloads);
                 var range = request.Headers.Range!.Ranges.Single();
                 int start = (int)range.From!.Value, end = (int)range.To!.Value;
                 var content = new ByteArrayContent(bytes[start..(end + 1)]);
@@ -307,7 +357,9 @@ internal static class WriteTests
                 if (request.Method == HttpMethod.Put)
                 {
                     Require(long.Parse(query["offset"]!) == pending.Data.Length, "Write chunks are sequential");
-                    pending.Data.Write(request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult());
+                    byte[] chunk = request.Content!.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+                    Interlocked.Add(ref UploadedBytes, chunk.Length);
+                    pending.Data.Write(chunk);
                     return Json(new { length = pending.Data.Length });
                 }
                 if (request.Method == HttpMethod.Delete)

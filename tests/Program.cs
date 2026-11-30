@@ -19,6 +19,11 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--transfers-live"))
+        {
+            TransferTests.RunLive(args.Contains("--large") ? 1024 : 128);
+            return;
+        }
         if (args.Contains("--performance"))
         {
             PerformanceTests.Run(args.Contains("--baseline"));

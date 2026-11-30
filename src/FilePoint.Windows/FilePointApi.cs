@@ -45,6 +45,7 @@ internal sealed class FilePointApi : IDisposable
     private const string NativeFiles = "/__foldericons/native-files";
     private const string RecycleEndpoint = "/__foldericons/recycle-bin";
     private readonly HttpClient client;
+    private readonly HttpClient operations;
     internal Uri RecycleBinPage => new(client.BaseAddress!, "/?plexpointRecycleBin=1");
     // Partition cached artwork by server and authenticated session; never store
     // the token itself in a cache filename or metadata file.
@@ -56,11 +57,13 @@ internal sealed class FilePointApi : IDisposable
         if (address.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(address.UserInfo)
             || address.AbsolutePath != "/" || address.Query.Length != 0 || address.Fragment.Length != 0)
             throw new ArgumentException("Enter the HTTPS address of your FilePoint server, without a path.");
-        client = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        handler ??= new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+        client = new HttpClient(handler, disposeHandler: false)
         {
             BaseAddress = address,
             Timeout = TimeSpan.FromSeconds(15)
         };
+        operations = new HttpClient(handler) { BaseAddress = address, Timeout = TimeSpan.FromMinutes(5) };
     }
 
     internal string Login(string username, string password, string otp)
@@ -125,6 +128,7 @@ internal sealed class FilePointApi : IDisposable
             || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))
             throw new ArgumentException("Enter a valid FilePoint API token.");
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        operations.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
 
     internal Account GetAccount() => Get<Account>("/api/users?id=self");
@@ -196,6 +200,20 @@ internal sealed class FilePointApi : IDisposable
         NativeRequest<NativeCommit>(HttpMethod.Post, Query(NativeFiles, ("source", source), ("path", path),
             ("mode", "rename"), ("destination", destination), ("replace", replace ? "true" : "false")));
 
+    internal void Move(string source, string path, string destinationSource, string destination, bool replace)
+    {
+        using var content = new StringContent(JsonSerializer.Serialize(new
+        {
+            action = "move", overwrite = replace, rename = false,
+            items = new[] { new { fromSource = source, fromPath = path,
+                toSource = destinationSource, toPath = destination } }
+        }), Encoding.UTF8, "application/json");
+        var result = NativeRequest<JsonElement>(HttpMethod.Patch, "/api/resources", content);
+        if (!result.TryGetProperty("succeeded", out var succeeded) || succeeded.GetArrayLength() != 1 ||
+            (result.TryGetProperty("failed", out var failed) && failed.GetArrayLength() != 0))
+            throw new IOException("FilePoint could not confirm the server move.");
+    }
+
     internal void WriteChunk(string upload, long offset, byte[] bytes, int count)
     {
         using var content = new ByteArrayContent(bytes, 0, count);
@@ -213,7 +231,7 @@ internal sealed class FilePointApi : IDisposable
     private T NativeRequest<T>(HttpMethod method, string path, HttpContent? content = null)
     {
         using var request = new HttpRequestMessage(method, path) { Content = content };
-        using var response = client.Send(request);
+        using var response = operations.Send(request);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"FilePoint could not complete the file operation (HTTP {(int)response.StatusCode}).",
                 null, response.StatusCode);
@@ -348,5 +366,5 @@ internal sealed class FilePointApi : IDisposable
         throw new HttpRequestException(message, null, response.StatusCode);
     }
 
-    public void Dispose() => client.Dispose();
+    public void Dispose() { client.Dispose(); operations.Dispose(); }
 }
