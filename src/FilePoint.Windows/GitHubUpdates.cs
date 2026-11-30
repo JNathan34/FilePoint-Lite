@@ -17,7 +17,7 @@ internal sealed record GitHubUpdate(Version Version, string AssetName, long Size
 
 internal sealed class GitHubUpdates : IDisposable
 {
-    private const string Repository = "JNathan34/FilePoint-Windows";
+    private const string Repository = "JNathan34/FilePoint-Lite";
     private const string ReleasePage = "https://github.com/" + Repository + "/releases";
     internal const string ReleasesUrl = ReleasePage + "/latest";
     private const string ApiUrl = "https://api.github.com/repos/" + Repository + "/releases/latest";

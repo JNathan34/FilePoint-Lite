@@ -33,6 +33,9 @@ internal sealed class FilePointDrive : IDokanOperations
     private readonly ConcurrentDictionary<string, byte> writers = new(NameComparer);
     internal bool CanWrite => writableSources.Count > 0;
     private readonly ConcurrentDictionary<string, CachedDirectory> directories = new(NameComparer);
+    private readonly ConcurrentDictionary<string, CachedManifest> manifests = new(StringComparer.Ordinal);
+    private readonly System.Threading.SemaphoreSlim metadataRefresh = new(1);
+    internal event Action<string>? MetadataChanged;
     private readonly object spaceLock = new();
     private DateTimeOffset spaceExpires;
     private DiskSpace? diskSpace;
@@ -54,6 +57,12 @@ internal sealed class FilePointDrive : IDokanOperations
     }
 
     private sealed record CachedDirectory(DateTimeOffset Expires, Lazy<Node[]> Children);
+    private sealed class CachedManifest(Func<IconManifest?> load)
+    {
+        internal readonly Lazy<IconManifest?> Value = new(load);
+        internal DateTimeOffset Expires = DateTimeOffset.UtcNow.AddSeconds(15);
+        internal bool Refreshing;
+    }
 
     private sealed class OpenFile(Node node, WritableFile? writable = null)
     {
@@ -363,6 +372,12 @@ internal sealed class FilePointDrive : IDokanOperations
             var folder = (info.Context as OpenFile)?.Node ?? Resolve(name);
             if (!folder.Directory)
                 return DokanResult.NotADirectory;
+            if ((NameComparer.Equals(pattern, "desktop.ini") || pattern.StartsWith(".filepoint-icon-", StringComparison.OrdinalIgnoreCase)) &&
+                pattern.IndexOfAny(['*', '?']) < 0 && FolderIconFile(folder, pattern) is { } iconFile)
+            {
+                files = [Info(iconFile)];
+                return DokanResult.Success;
+            }
             files = Children(folder)
                 // Explorer opens the icon files by name. Wildcard enumeration feeds folder copy and delete.
                 .Where(node => node.Data is null || node.VisibleShortcut || NameComparer.Equals(pattern, node.Name))
@@ -612,7 +627,10 @@ internal sealed class FilePointDrive : IDokanOperations
         {
             if (!folder.Directory)
                 throw new DirectoryNotFoundException();
-            var found = Children(folder).FirstOrDefault(child => NameComparer.Equals(child.Name, part));
+            // Shell reads desktop.ini and its ICO for every visible child. These
+            // belong to the folder itself, and must not enumerate its contents.
+            var found = FolderIconFile(folder, part) ??
+                Children(folder).FirstOrDefault(child => NameComparer.Equals(child.Name, part));
             if (found is null)
                 throw new FileNotFoundException();
             folder = found;
@@ -662,7 +680,7 @@ internal sealed class FilePointDrive : IDokanOperations
         if (folder.IsDeviceGroup)
             return ListDevices(folder);
 
-        var manifestRequest = Task.Run(() => ReadManifest(folder.Source, folder.IconScope + folder.Path));
+        var manifestRequest = Task.Run(() => ReadManifest(folder.Source, folder.IconScope + folder.Path, folder.WindowsPath));
         Listing listing;
         IconManifest? manifest;
         try { listing = api.List(folder.Source, folder.Path); }
@@ -674,7 +692,6 @@ internal sealed class FilePointDrive : IDokanOperations
         foreach (var item in listing.Files ?? [])
             AddRemote(item, false);
 
-        AddFolderIcon(folder, entries);
         return entries.Values.OrderBy(node => node.Name, NameComparer).ToArray();
 
         void AddRemote(RemoteItem item, bool directory)
@@ -694,26 +711,36 @@ internal sealed class FilePointDrive : IDokanOperations
         }
     }
 
-    private void AddFolderIcon(Node folder, Dictionary<string, Node> entries)
+    private Node? FolderIconFile(Node folder, string requestedName)
     {
+        if (!NameComparer.Equals(requestedName, "desktop.ini") &&
+            !requestedName.StartsWith(".filepoint-icon-", StringComparison.OrdinalIgnoreCase))
+            return null;
+        // A real file already returned by the server takes precedence over
+        // generated metadata, as it did before icon lookup became independent.
+        if (directories.TryGetValue(folder.WindowsPath, out var known) && known.Children.IsValueCreated &&
+            known.Children.Value.Any(node => node.Data is null && NameComparer.Equals(node.Name, requestedName)))
+            return null;
         if (folder.Icon is { } choice)
         {
+            var name = FolderIcons.FileName(choice);
+            if (NameComparer.Equals(requestedName, "desktop.ini"))
+                return Synthetic("desktop.ini", FolderIcons.DesktopIni(choice));
+            if (!NameComparer.Equals(requestedName, name))
+                return null;
             try
             {
                 var image = icons.Load(choice, api);
-                var name = FolderIcons.FileName(choice);
-                if (!entries.ContainsKey(name))
-                {
-                    entries.Add(name, Synthetic(name, image));
-                    entries.TryAdd("desktop.ini", Synthetic("desktop.ini", FolderIcons.DesktopIni(choice)));
-                }
+                return Synthetic(name, image);
             }
             catch (Exception error) when (error is IOException or HttpRequestException or NotSupportedException
                 or FileFormatException or OperationCanceledException)
             {
-                // An unavailable icon must never prevent browsing the directory.
+                // Fail only this artwork lookup without listing real contents.
+                throw new FileNotFoundException("The folder icon is unavailable.", error);
             }
         }
+        return null;
 
         Node Synthetic(string name, byte[] bytes) => new(name, folder.Source, "", ChildPath(folder, name),
             false, bytes.Length, DateTimeOffset.UnixEpoch, true, null, bytes);
@@ -761,7 +788,11 @@ internal sealed class FilePointDrive : IDokanOperations
         return sources.OrderBy(node => node.Name, NameComparer).ToArray();
     }
 
-    internal void RefreshListings() => directories.Clear();
+    internal void RefreshListings()
+    {
+        manifests.Clear();
+        directories.Clear();
+    }
 
     private Node[] ListDevices(Node folder)
     {
@@ -788,7 +819,6 @@ internal sealed class FilePointDrive : IDokanOperations
             entries.TryAdd(name, new Node(name, "Home", relative, ChildPath(folder, name), true, 0,
                 DateTimeOffset.UnixEpoch, false, icon, IconScope: scope));
         }
-        AddFolderIcon(folder, entries);
         return entries.Values.OrderBy(node => node.Name, NameComparer).ToArray();
     }
 
@@ -798,7 +828,57 @@ internal sealed class FilePointDrive : IDokanOperations
         catch (Exception error) when (IsIconLookupFailure(error)) { return null; }
     }
 
-    private IconManifest? ReadManifest(string source, string path)
+    private IconManifest? ReadManifest(string source, string path, string windowsPath = @"\")
+    {
+        string key = source + "\n" + path;
+        if (manifests.Count > 768)
+            manifests.Clear();
+        var cached = manifests.GetOrAdd(key, _ => new CachedManifest(() => FetchManifest(source, path)));
+        // First visit obtains hidden-file metadata too. Subsequent visits use
+        // the last metadata while one low-priority worker checks for changes.
+        var value = cached.Value.Value;
+        lock (cached)
+        {
+            if (!cached.Refreshing && cached.Expires <= DateTimeOffset.UtcNow)
+            {
+                cached.Refreshing = true;
+                _ = Task.Run(async () =>
+                {
+                    await metadataRefresh.WaitAsync();
+                    try
+                    {
+                        // An explicit refresh or reconnect may have superseded us.
+                        if (!manifests.TryGetValue(key, out var current) || !ReferenceEquals(current, cached))
+                            return;
+                        var fresh = FetchManifest(source, path);
+                        if (fresh is null)
+                            return;
+                        var replacement = new CachedManifest(() => fresh);
+                        if (manifests.TryUpdate(key, replacement, cached) &&
+                            System.Text.Json.JsonSerializer.Serialize(value) != System.Text.Json.JsonSerializer.Serialize(fresh))
+                        {
+                            directories.Clear();
+                            MetadataChanged?.Invoke(windowsPath);
+                            if (windowsPath != @"\") MetadataChanged?.Invoke(@"\");
+                        }
+                    }
+                    catch (Exception) { /* Keep the last usable metadata through outages/disconnects. */ }
+                    finally
+                    {
+                        lock (cached)
+                        {
+                            cached.Expires = DateTimeOffset.UtcNow.AddSeconds(15);
+                            cached.Refreshing = false;
+                        }
+                        metadataRefresh.Release();
+                    }
+                });
+            }
+        }
+        return value;
+    }
+
+    private IconManifest? FetchManifest(string source, string path)
     {
         try
         {

@@ -113,7 +113,7 @@ internal static class UpdateTests
 
             Require(request.Headers.Authorization is null, "Update checks and downloads are anonymous.");
 
-            if (uri.AbsolutePath == "/repos/JNathan34/FilePoint-Windows/releases/latest")
+            if (uri.AbsolutePath == "/repos/JNathan34/FilePoint-Lite/releases/latest")
             {
                 Require(uri.Host == "api.github.com", "Unexpected GitHub API host");
                 var digest = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant();
@@ -128,7 +128,7 @@ internal static class UpdateTests
                 });
             }
 
-            Require(uri.AbsolutePath == "/JNathan34/FilePoint-Windows/releases/download/v1.2.0/FilePoint-Setup-x64.exe" &&
+            Require(uri.AbsolutePath == "/JNathan34/FilePoint-Lite/releases/download/v1.2.0/FilePoint-Setup-x64.exe" &&
                 uri.Host == "github.com", "Public installer request");
             var response = new HttpResponseMessage(HttpStatusCode.Redirect);
             response.Headers.Location = new Uri(Redirect);

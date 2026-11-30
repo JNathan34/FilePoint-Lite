@@ -12,12 +12,15 @@ internal sealed class DriveMount : IDisposable
 {
     private readonly Dokan driver;
     private readonly DokanInstance instance;
+    private readonly FilePointDrive fileSystem;
+    private bool disposed;
 
     internal string Path { get; }
     internal bool IsRunning => instance.IsFileSystemRunning();
 
     internal DriveMount(FilePointDrive fileSystem, string? preferredPath = null)
     {
+        this.fileSystem = fileSystem;
         string[] occupied = Directory.GetLogicalDrives();
         string path = (preferredPath is not null && !occupied.Contains(preferredPath, StringComparer.OrdinalIgnoreCase)
             ? preferredPath : PickPath(occupied))
@@ -38,6 +41,7 @@ internal sealed class DriveMount : IDisposable
             if (RuntimeInformation.OSArchitecture == Architecture.Arm64)
                 WaitForDrive(Path);
             instance = mounted;
+            fileSystem.MetadataChanged += OnMetadataChanged;
         }
         catch
         {
@@ -79,7 +83,18 @@ internal sealed class DriveMount : IDisposable
 
     public void Dispose()
     {
+        disposed = true;
+        fileSystem.MetadataChanged -= OnMetadataChanged;
         try { instance.Dispose(); }
         finally { driver.Dispose(); }
     }
+
+    private void OnMetadataChanged(string relativePath)
+    {
+        if (!disposed)
+            SHChangeNotify(0x00001000, 0x2005, Path.TrimEnd('\\') + relativePath, IntPtr.Zero);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(uint change, uint flags, string path, IntPtr second);
 }

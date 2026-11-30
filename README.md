@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/JNathan34/FilePoint-Windows/releases/latest"><img src="https://img.shields.io/github/v/release/JNathan34/FilePoint-Windows?label=Download%20FilePoint&color=2563eb&style=for-the-badge" alt="Download the latest release"></a>
+  <a href="https://github.com/JNathan34/FilePoint-Lite/releases/latest"><img src="https://img.shields.io/github/v/release/JNathan34/FilePoint-Lite?label=Download%20FilePoint&color=2563eb&style=for-the-badge" alt="Download the latest release"></a>
 </p>
 
 <p align="center">
@@ -23,15 +23,25 @@
 | --- | --- | --- |
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Server.png" width="40" height="40" alt=""> | **[FilePoint Server](https://github.com/JNathan34/FilePoint-Server)** | Hosts and manages files on the server. |
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Web.png" width="40" height="40" alt=""> | **[FilePoint Web](https://github.com/JNathan34/FilePoint-Server#filepoint-web)** | Browser-based file management. |
-| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Lite.png" width="40" height="40" alt=""> | **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Windows)** | Lightweight Windows File Explorer integration. |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Lite.png" width="40" height="40" alt=""> | **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Lite)** | Lightweight Windows File Explorer integration. |
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Desktop.png" width="40" height="40" alt=""> | **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-App)** | Full standalone File Explorer replacement. |
+
+## Faster folder browsing
+
+Explorer icon requests do not enumerate each child folder. Lite caches downloaded
+and rendered icons on disk across app restarts, with a 64 MiB / 512-file limit.
+Remote artwork is separated by server and signed-in session. Changed icon versions
+fetch fresh artwork; unversioned artwork refreshes in the background after an hour.
+On a folder's first visit, Lite reads icon and hidden-item metadata alongside the
+listing. Later visits reuse that metadata while checking for changes in the
+background. Refresh explicitly reloads the metadata.
 
 ## Install FilePoint Lite
 
 | Your PC | Download |
 | --- | --- |
-| **Snapdragon X Elite** or another Windows 11 ARM64 PC | [**Download ARM64 Setup**](https://github.com/JNathan34/FilePoint-Windows/releases/latest/download/FilePoint-Setup-arm64.exe) |
-| **Intel or AMD** PC running Windows 10 or 11 | [**Download x64 Setup**](https://github.com/JNathan34/FilePoint-Windows/releases/latest/download/FilePoint-Setup-x64.exe) |
+| **Snapdragon X Elite** or another Windows 11 ARM64 PC | [**Download ARM64 Setup**](https://github.com/JNathan34/FilePoint-Lite/releases/latest/download/FilePoint-Setup-arm64.exe) |
+| **Intel or AMD** PC running Windows 10 or 11 | [**Download x64 Setup**](https://github.com/JNathan34/FilePoint-Lite/releases/latest/download/FilePoint-Setup-x64.exe) |
 
 1. Run Setup and select **Install**. Setup downloads the matching signed Dokan driver if Windows needs it.
 2. Open FilePoint and enter your server URL, username, and password. FilePoint prompts for a verification code if your account requires one.
@@ -79,7 +89,7 @@ FilePoint checks GitHub at startup and every six hours. In **Updates**, you can 
 
 If you’re on version **1.3.0 or earlier**, quit FilePoint from the notification area and run the latest Setup once to switch to the public update feed.
 
-[Release notes, checksums, and standalone MSIs](https://github.com/JNathan34/FilePoint-Windows/releases/latest)
+[Release notes, checksums, and standalone MSIs](https://github.com/JNathan34/FilePoint-Lite/releases/latest)
 
 <details>
 <summary>Advanced sign-in and installation</summary>

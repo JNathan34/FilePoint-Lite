@@ -46,6 +46,10 @@ internal sealed class FilePointApi : IDisposable
     private const string RecycleEndpoint = "/__foldericons/recycle-bin";
     private readonly HttpClient client;
     internal Uri RecycleBinPage => new(client.BaseAddress!, "/?plexpointRecycleBin=1");
+    // Partition cached artwork by server and authenticated session; never store
+    // the token itself in a cache filename or metadata file.
+    internal string IconCacheScope => client.BaseAddress!.AbsoluteUri + "\n" +
+        client.DefaultRequestHeaders.Authorization?.Parameter;
 
     internal FilePointApi(Uri address, HttpMessageHandler? handler = null)
     {

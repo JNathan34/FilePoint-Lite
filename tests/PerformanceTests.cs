@@ -45,10 +45,12 @@ internal static class PerformanceTests
 
     internal static void Run(bool baseline = false)
     {
+        if (!baseline) CheckDiskCacheRefresh();
         using var identity = WindowsIdentity.GetCurrent();
         using var server = new Server();
         using var api = new FilePointApi(new Uri("https://filepoint.example"), server);
-        var icons = new FolderIcons();
+        using var cache = new TemporaryCache();
+        var icons = new FolderIcons(cache.Path);
         var drive = new FilePointDrive(api, icons, identity.User!);
         using var mount = new DriveMount(drive);
         string file = Path.Combine(mount.Path, "Documents", "large.bin");
@@ -85,6 +87,33 @@ internal static class PerformanceTests
         Console.WriteLine($"12 repeated icon loads: {iconRequests} GET requests");
         if (!baseline)
         {
+            int listingRequests = server.Listings;
+            int manifests = server.Manifests;
+            string child = Path.Combine(mount.Path, "Documents", "Child");
+            var childChoice = new IconChoice(null, "/__foldericons/icon?id=child&v=1");
+            before = server.Icons;
+            Require(File.ReadAllText(Path.Combine(child, "desktop.ini")).Contains(FolderIcons.FileName(childChoice)),
+                "Read child desktop.ini directly from its parent metadata");
+            Require(server.Icons == before, "Reading desktop.ini must not download artwork");
+            Require(File.ReadAllBytes(Path.Combine(child, FolderIcons.FileName(childChoice))).Length > 22, "Read child artwork");
+            Require(server.Listings == listingRequests && server.Manifests == manifests,
+                "Shell icon requests must not enumerate child directories or scan their icons");
+            Console.WriteLine("Child Shell icon lookup: 0 child listings, 0 child manifests");
+            before = server.Icons;
+            var restarted = new FolderIcons(cache.Path);
+            Require(restarted.Load(childChoice, api).Length > 22 && server.Icons == before,
+                "Reuse downloaded artwork after recreating the icon service");
+            restarted.Load(childChoice with { Url = "/__foldericons/icon?id=child&v=2" }, api);
+            Require(server.Icons == before + 1, "A changed server version downloads new artwork");
+            api.UseToken("other.account.session");
+            restarted.Load(childChoice, api);
+            Require(server.Icons == before + 2, "Separate icon caches between authenticated sessions");
+            Console.WriteLine("Restarted icon cache: 0 downloads; changed icon version and account each fetch fresh artwork");
+            // Opening a directory with remote artwork must not download that
+            // artwork as part of producing the directory's real entries.
+            before = server.Icons;
+            Directory.GetFileSystemEntries(child);
+            Require(server.Icons == before, "Folder contents take priority over downloading its own icon");
             Require(server.Heads == 1, "Reuse exact length within the directory snapshot");
             Require(reads <= 8, "Sequential reads must amortize network latency");
             Require(iconRequests == 1, "Coalesce repeated icon downloads");
@@ -104,7 +133,66 @@ internal static class PerformanceTests
             catch (IOException) { }
             using (var input = File.OpenRead(file))
                 Require(input.Length == server.FileLength, "Retry failed length requests");
+            Console.WriteLine("Waiting for directory metadata expiry to verify background refresh...");
+            Thread.Sleep(16_000);
+            using var changed = new ManualResetEventSlim();
+            drive.MetadataChanged += _ => changed.Set();
+            server.BlockManifest = true;
+            server.IconVersion = 3;
+            try
+            {
+                var listTask = Task.Run(() => Directory.GetFileSystemEntries(Path.GetDirectoryName(file)!));
+                Require(server.ManifestStarted.Wait(TimeSpan.FromSeconds(5)), "Start stale metadata refresh");
+                Require(listTask.Wait(TimeSpan.FromSeconds(2)), "A blocked metadata refresh must not block the file listing");
+                Require(listTask.Result.Any(entry => Path.GetFileName(entry) == "large.bin"), "Return actual entries during refresh");
+            }
+            finally { server.ManifestReleased.Set(); }
+            Require(changed.Wait(TimeSpan.FromSeconds(5)), "Notify Explorer when background icon metadata changes");
+            Require(File.ReadAllText(Path.Combine(child, "desktop.ini")).Contains(
+                FolderIcons.FileName(new IconChoice(null, "/__foldericons/icon?id=child&v=3"))),
+                "Changed background metadata replaces old icon choices");
+            Console.WriteLine("Blocked background icon check: listing stayed available; new icon version applied after release");
         }
+    }
+
+    private sealed class TemporaryCache : IDisposable
+    {
+        internal string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FilePoint-icon-test-" + Guid.NewGuid().ToString("N"));
+        public void Dispose() { if (Directory.Exists(Path)) Directory.Delete(Path, true); }
+    }
+
+    private static void CheckDiskCacheRefresh()
+    {
+        using var cache = new TemporaryCache();
+        var disk = new IconDiskCache(cache.Path);
+        byte[] original = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", "FilePoint.ico"));
+        disk.Load("unversioned", false, () => original);
+        string file = Directory.GetFiles(cache.Path, "*.ico").Single();
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-2));
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        byte[] updated = (byte[])original.Clone();
+        updated[^1] ^= 1;
+        try
+        {
+            var read = Task.Run(() => disk.Load("unversioned", false, () =>
+            {
+                started.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                return updated;
+            }));
+            Require(read.Wait(TimeSpan.FromSeconds(2)) && read.Result.SequenceEqual(original), "Expired artwork stays available during refresh");
+            Require(started.Wait(TimeSpan.FromSeconds(2)), "Refresh expired unversioned artwork in the background");
+        }
+        finally { release.Set(); }
+        Require(SpinWait.SpinUntil(() =>
+        {
+            try { return File.ReadAllBytes(file).SequenceEqual(updated); }
+            catch (IOException) { return false; }
+        }, TimeSpan.FromSeconds(5)), "Persist the background artwork update");
+        File.WriteAllBytes(file, [1, 2, 3]);
+        Require(disk.Load("unversioned", false, () => original).SequenceEqual(original), "Recover from a corrupt disk cache entry");
+        Console.WriteLine("Expired icon served during blocked background refresh; refreshed and corrupt-cache recovery passed");
     }
 
     private static void Require(bool value, string message)
@@ -115,16 +203,34 @@ internal static class PerformanceTests
     private sealed class Server : HttpMessageHandler
     {
         internal const int Length = 8 * 1024 * 1024 + 17;
-        internal int Heads, Reads, Icons;
+        internal int Heads, Reads, Icons, Listings, Manifests;
         internal int FileLength = Length;
         internal bool FailIcon, FailHead;
+        internal volatile bool BlockManifest;
+        internal int IconVersion = 1;
+        internal readonly ManualResetEventSlim ManifestStarted = new(), ManifestReleased = new();
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken token)
         {
             Thread.Sleep(10);
             string path = request.RequestUri!.AbsolutePath;
             if (path == "/api/users") return Json("""{"username":"test","scopes":[{"name":"Documents","scope":"/"}]}""");
-            if (path == "/api/resources") return Json("""{"files":[{"name":"large.bin","size":9000000}]}""");
-            if (path == "/__foldericons/icons") return Json("{}");
+            if (path == "/api/resources")
+            {
+                Interlocked.Increment(ref Listings);
+                return Json("""{"folders":[{"name":"Child"}],"files":[{"name":"large.bin","size":9000000}]}""");
+            }
+            if (path == "/__foldericons/icons")
+            {
+                Interlocked.Increment(ref Manifests);
+                if (BlockManifest)
+                {
+                    ManifestStarted.Set();
+                    if (!ManifestReleased.Wait(TimeSpan.FromSeconds(10)))
+                        throw new TimeoutException("Test did not release the metadata request.");
+                }
+                return Json("""{"icons":{"Child":{"url":"/__foldericons/icon?id=child&v=VERSION"}}}"""
+                    .Replace("VERSION", IconVersion.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            }
             if (path == "/__foldericons/folder-icon") return Json("{}");
             if (path == "/__foldericons/icon" && request.Method != HttpMethod.Head)
             {

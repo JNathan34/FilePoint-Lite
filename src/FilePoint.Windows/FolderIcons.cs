@@ -19,9 +19,12 @@ internal sealed class FolderIcons
     private readonly ConcurrentDictionary<string, byte[]> material = new();
     private sealed record CachedIcon(DateTimeOffset Expires, Lazy<byte[]> Bytes);
     private readonly ConcurrentDictionary<string, CachedIcon> remote = new();
+    private readonly IconDiskCache disk;
 
-    internal FolderIcons()
+    internal FolderIcons(string? cacheDirectory = null)
     {
+        disk = new IconDiskCache(cacheDirectory ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FilePoint", "IconCache-v2"));
         codePoints = File.ReadLines(Path.Combine(assetPath, "MaterialSymbolsOutlined.codepoints"))
             .Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .Where(parts => parts.Length == 2)
@@ -42,26 +45,30 @@ internal sealed class FolderIcons
     internal byte[] Load(IconChoice choice, FilePointApi api)
     {
         if (choice.Material is { } name && codePoints.TryGetValue(name, out int codePoint))
-            return material.GetOrAdd(name, _ => RenderMaterial(codePoint));
+            return material.GetOrAdd(name, _ => disk.Load("material-v2\n" + name, true, () => RenderMaterial(codePoint)));
 
         if (choice.Url is not { } url)
             throw new FileNotFoundException("FilePoint does not recognize this folder icon.");
 
         // The URL includes the server's icon version. Explorer requests the same
         // icon through many handles; share both the download and conversion.
-        if (remote.Count >= 128)
-            remote.Clear();
+        if (remote.Count >= 512)
+            foreach (var entry in remote.OrderBy(pair => pair.Value.Expires).Take(64))
+                remote.TryRemove(entry);
         var now = DateTimeOffset.UtcNow;
-        var cached = remote.AddOrUpdate(url, NewIcon, (link, previous) =>
-            previous.Expires > now ? previous : NewIcon(link));
+        string key = api.IconCacheScope + "\n" + url;
+        var cached = remote.AddOrUpdate(key, _ => NewIcon(), (_, previous) =>
+            previous.Expires > now ? previous : NewIcon());
         try { return cached.Bytes.Value; }
         catch
         {
-            remote.TryRemove(new KeyValuePair<string, CachedIcon>(url, cached));
+            remote.TryRemove(new KeyValuePair<string, CachedIcon>(key, cached));
             throw;
         }
 
-        CachedIcon NewIcon(string link) => new(now.AddSeconds(15), new Lazy<byte[]>(() => LoadRemote(link, api)));
+        bool Versioned() => url.Contains("?v=", StringComparison.Ordinal) || url.Contains("&v=", StringComparison.Ordinal);
+        CachedIcon NewIcon() => new(now.AddMinutes(Versioned() ? 60 : 1),
+            new Lazy<byte[]>(() => disk.Load(key, Versioned(), () => LoadRemote(url, api))));
     }
 
     private byte[] LoadRemote(string url, FilePointApi api)
