@@ -314,6 +314,16 @@ internal sealed class FilePointDrive : IDokanOperations
                 return (NtStatus)0xC00000BA;
             if (offset < 0)
                 return DokanResult.InvalidParameter;
+            // Chromium often opens a dropped file with FILE_READ_ATTRIBUTES,
+            // then reads that very handle to stream its upload.  That open
+            // deliberately avoided a HEAD request, so refresh the size at the
+            // point bytes are actually requested.  Directory listings can use
+            // allocation sizes, which must never become a download range.
+            if (item.Data is null)
+            {
+                item = WithFileLength(item);
+                open.Node = item;
+            }
             if (open.Writable is { } local)
             {
                 lock (open)

@@ -120,6 +120,20 @@ internal static class Program
             files.Any(file => file.FileName == "portable.txt"), "Scoped devices use paths relative to Home");
         Require(drive.FindFiles(@"\Connected devices", out var devices, info) == DokanResult.Success &&
             !devices.Any(device => device.FileName == "Another USB"), "Do not display devices outside the Home scope");
+
+        // Chromium can inspect file attributes first, then use that same
+        // handle to stream an external drag-and-drop upload.
+        using var normalApi = new FilePointApi(new Uri("https://filepoint.example"), new Fixture());
+        normalApi.UseToken("fixture.header.signature");
+        var browserDrive = new FilePointDrive(normalApi, icons, identity.User!);
+        var browserInfo = new MockDokanFileInfo();
+        Require(browserDrive.CreateFile(@"\Drives\Test source\file.txt", DokanNet.FileAccess.ReadAttributes,
+            FileShare.Read, FileMode.Open, FileOptions.None, FileAttributes.Normal, browserInfo) == DokanResult.Success,
+            "Browser metadata open");
+        byte[] browserBytes = new byte[12];
+        Require(browserDrive.ReadFile(@"\Drives\Test source\file.txt", browserBytes, out int transferred, 0, browserInfo) == DokanResult.Success &&
+            transferred == 12 && Encoding.ASCII.GetString(browserBytes) == "0123456789AB",
+            "Browser metadata handle streams the authoritative file length");
     }
 
     private static void TestNative(FilePointApi api, FolderIcons icons, Fixture fixture)
