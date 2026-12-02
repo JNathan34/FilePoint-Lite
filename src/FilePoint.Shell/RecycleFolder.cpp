@@ -91,7 +91,7 @@ class View final : public IShellView {
     HBRUSH background=nullptr;
     CRITICAL_SECTION gate;
     std::unique_ptr<Result> pending;
-    struct Job { View* view; HWND target; DWORD operation; std::vector<std::wstring> ids; };
+    struct Job { View* view; HWND target; HMODULE hold=nullptr; DWORD operation; std::vector<std::wstring> ids; };
 
     static LRESULT CALLBACK ListSubclass(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data) {
         auto self=reinterpret_cast<View*>(data);
@@ -121,15 +121,23 @@ class View final : public IShellView {
         std::unique_ptr<Job> job(static_cast<Job*>(parameter));
         auto result=Request(job->operation,job->ids);
         EnterCriticalSection(&job->view->gate); job->view->pending=std::move(result); LeaveCriticalSection(&job->view->gate);
-        PostMessageW(job->target,Complete,0,0); job->view->Release(); return 0;
+        if(reinterpret_cast<View*>(GetWindowLongPtrW(job->target,GWLP_USERDATA))==job->view)
+            PostMessageW(job->target,Complete,0,0);
+        auto view=job->view; HMODULE hold=job->hold; job.reset(); view->Release();
+        // The last view reference can disappear on this worker. Keep the DLL
+        // mapped until the thread has actually stopped executing its code.
+        FreeLibraryAndExitThread(hold,0);
     }
     void Load(DWORD operation=1,std::vector<std::wstring> ids={}) {
         if(busy) return;
         busy=true; EnableButtons(); SetWindowTextW(status,operation==1 ? L"Loading deleted items..." : operation==2 ? L"Restoring items..." : L"Emptying selected items...");
         auto job=std::make_unique<Job>(); job->view=this; job->target=window; job->operation=operation; job->ids=std::move(ids);
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&Work),&job->hold)) {
+            busy=false; EnableButtons(); SetWindowTextW(status,L"Could not start the request. Select Refresh to try again.");return;
+        }
         AddRef(); HANDLE thread=CreateThread(nullptr,0,Work,job.get(),0,nullptr);
         if(thread) { job.release(); CloseHandle(thread); }
-        else { Release(); busy=false; EnableButtons(); SetWindowTextW(status,L"Could not start the request. Select Refresh to try again."); }
+        else { FreeLibrary(job->hold); Release(); busy=false; EnableButtons(); SetWindowTextW(status,L"Could not start the request. Select Refresh to try again."); }
     }
     std::vector<std::wstring> Selection(bool all=false) {
         std::vector<std::wstring> ids;
@@ -336,7 +344,13 @@ public:
             rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,parent,nullptr,module,this);
         return *hwnd ? S_OK : HRESULT_FROM_WIN32(GetLastError());
     }
-    HRESULT STDMETHODCALLTYPE DestroyViewWindow() override { if(window)DestroyWindow(window); return S_OK; }
+    HRESULT STDMETHODCALLTYPE DestroyViewWindow() override {
+        if(window)DestroyWindow(window);
+        // Release the apartment-bound browser on the UI thread, even if a
+        // pending worker keeps this view alive after navigation.
+        if(browser){browser->Release();browser=nullptr;}
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetCurrentInfo(LPFOLDERSETTINGS fs) override { if(!fs)return E_POINTER; *fs=settings; fs->ViewMode=FVM_DETAILS; return S_OK; }
     HRESULT STDMETHODCALLTYPE AddPropertySheetPages(DWORD,LPFNSVADDPROPSHEETPAGE,LPARAM) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE SaveViewState() override { return S_OK; }

@@ -32,3 +32,4 @@ try {
 }
 finally { $reader.Dispose() }
 Copy-Item -LiteralPath $output -Destination (Join-Path $root "src/FilePoint.Windows/Assets/FilePoint.Shell.$version.dll") -Force
+& $compiler c++ -target $target -std=c++17 -O2 -municode (Join-Path $root 'tests/ShellLifetime.cpp') -o (Join-Path $root "artifacts/FilePoint-Shell-Test-$Architecture.exe") -lole32 -luuid -lshell32 -ladvapi32 -luser32

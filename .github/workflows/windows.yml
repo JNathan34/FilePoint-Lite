@@ -34,6 +34,7 @@ jobs:
             artifacts/FilePoint-Setup-${{ matrix.arch }}.exe
             artifacts/FilePoint-Windows-${{ matrix.arch }}.msi
             artifacts/SHA256SUMS-${{ matrix.arch }}.txt
+            artifacts/FilePoint-Shell-Test-${{ matrix.arch }}.exe
           if-no-files-found: error
 
   install:
@@ -125,7 +126,13 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "Installed FilePoint exited with $($app.ExitCode)" }
       - name: Test mounted drive and Shell icons
         shell: pwsh
-        run: dotnet run --project tests -c Release --arch $env:FILEPOINT_ARCH -- --native
+        run: |
+          dotnet run --project tests -c Release --arch $env:FILEPOINT_ARCH -- --native
+          if ($LASTEXITCODE -ne 0) { throw 'Native regression tests failed' }
+          $version = ([xml](Get-Content 'src/FilePoint.Windows/FilePoint.Windows.csproj' -Raw)).Project.PropertyGroup.Version
+          $library = Join-Path $env:LOCALAPPDATA "Programs/FilePoint Windows/Assets/FilePoint.Shell.$version.dll"
+          & "./artifacts/FilePoint-Shell-Test-$env:FILEPOINT_ARCH.exe" $library
+          if ($LASTEXITCODE -ne 0) { throw 'Native Shell lifetime test failed' }
       - name: Uninstall FilePoint and keep the shared driver
         shell: pwsh
         run: |
