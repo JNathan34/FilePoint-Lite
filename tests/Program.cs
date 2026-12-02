@@ -94,10 +94,12 @@ internal static class Program
             "Explorer icon metadata");
         Console.WriteLine("Passed API authentication, file ranges, original ICOs and Material icon rendering.");
         UpdateTests.Run().GetAwaiter().GetResult();
+        RecycleShellTests.Run();
         TestScopedDevices(icons);
 
         if (args.Contains("--native"))
         {
+            RecycleShellTests.CheckNativeLibrary();
             TestNative(api, icons, fixture);
             TestRemount(api, icons);
             WriteTests.Run();
@@ -134,7 +136,11 @@ internal static class Program
         ExplorerIntegration.RegisterDriveIcon(mount);
         try { CheckShellIcon(mount, "FilePoint.ico"); }
         finally { ExplorerIntegration.UnregisterDriveIcon(mount); }
-        string source = Path.Combine(mount, "Test source");
+        string source = Path.Combine(mount, "Drives", "Test source");
+        Require(Directory.Exists(Path.Combine(mount, "Drives")) && !Directory.Exists(Path.Combine(mount, "Test source")),
+            "Physical storage sources are grouped under Drives");
+        Require(Directory.Exists(Path.Combine(mount, "Drives", "Backup")) && !Directory.Exists(Path.Combine(mount, "Backup")),
+            "Backup is grouped with the drives without moving the server source");
         Require(Directory.GetDirectories(mount).Length == 3 && !Directory.Exists(Path.Combine(mount, "Home")), "Drive scopes");
         string devices = Path.Combine(mount, "Connected devices");
         string usb = Path.Combine(devices, "USB Drive");
@@ -187,7 +193,7 @@ internal static class Program
         }
         using var restored = new DriveMount(new FilePointDrive(api, icons, user), mount);
         Require(restored.IsRunning && restored.Path == mount &&
-            File.ReadAllText(Path.Combine(mount, "Test source", "FILE.txt")) == "0123456789AB",
+            File.ReadAllText(Path.Combine(mount, "Drives", "Test source", "FILE.txt")) == "0123456789AB",
             "Restore the same drive letter and read files with the existing sign-in");
         Console.WriteLine("Passed dropped-drive detection and remount with the existing session.");
     }
@@ -284,7 +290,7 @@ internal static class Program
             {
                 "/api/users" => Text($$"""
                     {"username":"Test","scopes":[{"name":"Test source","scope":"/"},{"name":"Home","scope":"{{HomeScope}}"},
-                    {"name":"Scoped source","scope":"/Team space"}]}
+                    {"name":"Scoped source","scope":"/Team space"},{"name":"Backup","scope":"/"}]}
                     """),
                 "/__foldericons/devices" => Text(DeviceAttached ? """
                     {"devices":[
@@ -314,6 +320,7 @@ internal static class Program
                         {"icons":{"Test source":{"url":"/__foldericons/icon?source=Home&path=Test%20source&v=home-test"}},
                          "storage":{"Test source":{"category":"drive","total":20000000000,"free":7000000000},
                                     "Scoped source":{"category":"folder","total":20000000000,"free":7000000000},
+                                    "Backup":{"category":"folder","total":20000000000,"free":7000000000},
                                     "Other":{"category":"drive","total":10000000000,"free":10000000000},
                                     "Connected devices":{"category":"folder"}}}
                         """),

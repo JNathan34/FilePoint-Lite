@@ -4,3 +4,5 @@
 /.wix/
 *.user
 *.log
+src/FilePoint.Windows/Assets/*.dll
+.zig-cache/

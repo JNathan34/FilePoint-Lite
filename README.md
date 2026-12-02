@@ -79,7 +79,9 @@ background. Refresh explicitly reloads the metadata.
 - FilePoint appears in the Explorer sidebar and under **This PC**. It prefers **F:** and uses another available letter if Windows has already assigned it.
 - Custom folder icons appear inside the drive. When the server provides capacity statistics, Explorer shows the total and free space for the drives your account can access.
 - The **Connected devices** folder shows USB drives and phones that the FilePoint server has mounted and your account can access. Refresh the folder after connecting or disconnecting a device.
-- Files open on demand while you’re connected. On servers that enable Windows writes, Explorer can create, edit, copy, rename, and move files and folders in writable sources. Moves between sources use Explorer’s copy and delete flow. Deleted items are recoverable in the FilePoint web app’s Recycle Bin when the server supports it. Your FilePoint account determines where you can write.
+- The **Drives** folder groups the server's storage drives and **Backup**. These are virtual locations: grouping changes their Explorer paths, while their server paths and contents stay in place.
+- **Recycle Bin** opens inside Explorer with original locations, deletion dates, sorting and multi-selection. Its controls restore selected items, restore all displayed items, empty the FilePoint bin, or permanently delete selected items. Permanent deletion asks for confirmation. The bin uses the connected account and stays separate from the Windows Recycle Bin.
+- Files open on demand while you’re connected. On servers that enable Windows writes, Explorer can create, edit, copy, rename, and move files and folders in writable sources. Moves between sources run on the server. Your FilePoint account determines where you can write.
 - Minimize FilePoint to keep it in the notification area. Double-click the tray icon to reopen it, or select **Quit FilePoint** to unmount the drive.
 - If Windows drops the Explorer drive during sleep, FilePoint tries to restore it using your current connection when the PC wakes. It reuses the previous drive letter when available.
 
@@ -110,7 +112,7 @@ dotnet run --project tests -c Release
 ./installer/Build.ps1 -Architecture arm64
 ```
 
-Install Dokan to run the native mount and Explorer checks with `dotnet run --project tests -c Release -- --native`. Build outputs are written to `artifacts/`.
+Setup builds the native Shell extension with the SHA-256-pinned Zig 0.15.2 compiler, downloaded automatically on the first build. Runtime notices ship with the app. Install Dokan and build the matching Shell library (`./installer/BuildShell.ps1 -Architecture x64`) to run the native mount and Explorer checks with `dotnet run --project tests -c Release -- --native`. Build outputs are written to `artifacts/`.
 
 To publish a release, set the three-part version in `src/FilePoint.Windows/FilePoint.Windows.csproj` and push the matching `vX.Y.Z` tag. GitHub Actions builds both installers, tests fresh installs on x64 and ARM64, tests an x64 upgrade, and publishes the assets in this repository.
 

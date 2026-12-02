@@ -11,6 +11,7 @@ Push-Location (Split-Path $PSScriptRoot)
 try {
     $project = 'src/FilePoint.Windows/FilePoint.Windows.csproj'
     $version = ([xml](Get-Content $project -Raw)).Project.PropertyGroup.Version
+    & (Join-Path $PSScriptRoot 'BuildShell.ps1') -Architecture $Architecture
     $publishDir = Join-Path $PWD "artifacts/publish/$Architecture"
     $msi = Join-Path $PWD "artifacts/FilePoint-Windows-$Architecture.msi"
     $setup = Join-Path $PWD "artifacts/FilePoint-Setup-$Architecture.exe"

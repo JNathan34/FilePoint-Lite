@@ -26,6 +26,17 @@
               <File Source="$(var.PublishDir)\Assets\MaterialSymbolsOutlined.codepoints" />
               <File Source="$(var.PublishDir)\Assets\MaterialSymbolsFilled.ttf" DefaultLanguage="1033" />
               <File Source="$(var.PublishDir)\Assets\Content-icons.json" />
+              <File Source="$(var.PublishDir)\Assets\FilePoint.Shell.$(var.AppVersion).dll" />
+              <File Source="$(var.PublishDir)\Assets\FilePoint.Shell-LICENSES.txt" />
+              <RegistryKey Root="HKCU" Key="Software\Classes\CLSID\{D4EB4E87-11D0-4C0A-B6F5-7B786253E902}" ForceDeleteOnUninstall="yes">
+                <RegistryValue Type="string" Value="Recycle Bin" />
+                <RegistryKey Key="InProcServer32">
+                  <RegistryValue Type="string" Value="[INSTALLFOLDER]Assets\FilePoint.Shell.$(var.AppVersion).dll" />
+                  <RegistryValue Name="ThreadingModel" Type="string" Value="Apartment" />
+                </RegistryKey>
+                <RegistryKey Key="DefaultIcon"><RegistryValue Type="string" Value="[System64Folder]imageres.dll,-55" /></RegistryKey>
+                <RegistryKey Key="ShellFolder"><RegistryValue Name="Attributes" Type="integer" Value="671088640" /></RegistryKey>
+              </RegistryKey>
               <File Source="$(var.PublishDir)\Assets\MaterialSymbolsOutlined.ttf" DefaultLanguage="1033" />
               <RemoveFolder Id="RemoveAssets" On="uninstall" />
             </Component>

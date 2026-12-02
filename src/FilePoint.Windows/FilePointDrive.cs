@@ -18,7 +18,8 @@ internal sealed class FilePointDrive : IDokanOperations
 {
     private const FileAttributes VirtualAttributes = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReadOnly;
     private const string DevicesFolder = "Connected devices";
-    private const string RecycleBinShortcut = "Recycle Bin.url";
+    internal const string DrivesFolder = "Drives";
+    internal const string RecycleBinFolder = "Recycle Bin.{D4EB4E87-11D0-4C0A-B6F5-7B786253E902}";
     private static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
     private readonly FilePointApi api;
     private readonly FolderIcons icons;
@@ -42,7 +43,7 @@ internal sealed class FilePointDrive : IDokanOperations
 
     private sealed record Node(string Name, string Source, string Path, string WindowsPath, bool Directory,
         long Length, DateTimeOffset Modified, bool Hidden, IconChoice? Icon, byte[]? Data = null, string IconScope = "",
-        bool IsDeviceGroup = false, bool VisibleShortcut = false)
+        bool IsDeviceGroup = false, bool VisibleShortcut = false, bool IsDriveGroup = false)
     {
         // Share the authoritative download length across Explorer's repeated opens of
         // one listing. A refreshed/invalidated directory creates fresh nodes and lengths.
@@ -690,6 +691,10 @@ internal sealed class FilePointDrive : IDokanOperations
 
     private Node[] List(Node folder)
     {
+        if (folder.Source == "__recycle__")
+            return [];
+        if (folder.IsDriveGroup)
+            return ListSources(drivesOnly: true);
         if (folder.Source.Length == 0)
             return ListSources();
         if (folder.IsDeviceGroup)
@@ -761,7 +766,7 @@ internal sealed class FilePointDrive : IDokanOperations
             false, bytes.Length, DateTimeOffset.UnixEpoch, true, null, bytes);
     }
 
-    private Node[] ListSources()
+    private Node[] ListSources(bool drivesOnly = false)
     {
         var scopes = api.GetAccount().Scopes ?? [];
         var homeSource = scopes.FirstOrDefault(scope => scope.Name == "Home");
@@ -777,10 +782,21 @@ internal sealed class FilePointDrive : IDokanOperations
                 var choice = iconScope.Length == 0 && home?.Icons is not null
                     ? FindIcon(home, scope.Name) : ReadSourceRootIcon(scope.Name, iconScope);
                 choice ??= new IconChoice(home?.Storage?.GetValueOrDefault(scope.Name)?.Category == "drive" ? "hard_drive" : "folder", null);
-                return new Node(scope.Name, scope.Name, "/", @"\" + scope.Name,
+                bool drive = home?.Storage?.GetValueOrDefault(scope.Name)?.Category == "drive" ||
+                    scope.Name is "Backup" or DrivesFolder ||
+                    (home?.Storage?.ContainsKey(scope.Name) != true && choice.Material == "hard_drive");
+                return new Node(scope.Name, scope.Name, "/", (drive ? @"\Drives\" : @"\") + scope.Name,
                     true, 0, DateTimeOffset.UnixEpoch, false, choice, IconScope: iconScope);
             })
             .ToList();
+
+        var drives = sources.Where(source => source.WindowsPath.StartsWith(@"\Drives\", StringComparison.Ordinal)).ToArray();
+        if (drivesOnly)
+            return drives.OrderBy(node => node.Name, NameComparer).ToArray();
+        sources.RemoveAll(source => drives.Contains(source));
+        if (drives.Length > 0)
+            sources.Add(new Node(DrivesFolder, "", "/", @"\Drives", true, 0, DateTimeOffset.UnixEpoch,
+                false, new IconChoice("storage", null), IsDriveGroup: true));
 
         if ((home?.Storage?.ContainsKey(DevicesFolder) == true || homeScope == DevicesFolder ||
              homeScope.StartsWith(DevicesFolder + "/", StringComparison.Ordinal)) &&
@@ -791,13 +807,10 @@ internal sealed class FilePointDrive : IDokanOperations
                 IconScope: homeScope, IsDeviceGroup: true));
         }
 
-        if (hasRecycleBin && !sources.Any(source => NameComparer.Equals(source.Name, RecycleBinShortcut)))
+        if (hasRecycleBin && !sources.Any(source => NameComparer.Equals(source.Name, RecycleBinFolder)))
         {
-            string icon = System.IO.Path.Combine(Environment.SystemDirectory, "imageres.dll");
-            byte[] shortcut = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(
-                $"[InternetShortcut]\r\nURL={api.RecycleBinPage.AbsoluteUri}\r\nIconFile={icon}\r\nIconIndex=-55\r\n")).ToArray();
-            sources.Add(new Node(RecycleBinShortcut, "", "", ChildPath(root, RecycleBinShortcut), false, shortcut.Length,
-                DateTimeOffset.UnixEpoch, false, null, shortcut, VisibleShortcut: true));
+            sources.Add(new Node(RecycleBinFolder, "__recycle__", "/", ChildPath(root, RecycleBinFolder), true, 0,
+                DateTimeOffset.UnixEpoch, false, new IconChoice("delete", null)));
         }
 
         return sources.OrderBy(node => node.Name, NameComparer).ToArray();

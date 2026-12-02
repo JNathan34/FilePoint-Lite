@@ -40,11 +40,9 @@ internal static class WriteTests
         string local = Path.GetTempFileName();
         try
         {
-            string shortcut = Path.Combine(mount.Path, "Recycle Bin.url");
-            Require(Directory.EnumerateFiles(mount.Path).Contains(shortcut) &&
-                !File.GetAttributes(shortcut).HasFlag(FileAttributes.Hidden) &&
-                File.ReadAllText(shortcut).Contains("URL=https://filepoint.example/?plexpointRecycleBin=1", StringComparison.Ordinal),
-                "Explorer lists a visible shortcut to the connected server's Recycle Bin");
+            string bin = Path.Combine(mount.Path, FilePointDrive.RecycleBinFolder);
+            Require(Directory.Exists(bin) && !Directory.EnumerateFiles(mount.Path).Any(path => path.EndsWith(".url", StringComparison.OrdinalIgnoreCase)),
+                "Explorer exposes a native Recycle Bin folder without a browser shortcut");
             byte[] copy = new byte[5 * 1024 * 1024 + 23];
             new Random(7).NextBytes(copy);
             File.WriteAllBytes(local, copy);

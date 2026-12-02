@@ -46,6 +46,8 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
 {
     private DriveMount? mount = host;
     private string preferredPath = host.Path;
+    private readonly RecycleShellBridge? recycleShell = hasRecycleBin
+        ? new RecycleShellBridge(api, account, () => fileSystem.RefreshListings()) : null;
 
     internal string Username => account.Username;
     internal string? Path => mount?.Path;
@@ -131,6 +133,7 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
 
     public void Dispose()
     {
+        recycleShell?.Dispose();
         try { ExplorerIntegration.Unregister(); }
         finally
         {

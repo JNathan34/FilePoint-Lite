@@ -29,7 +29,6 @@ internal partial class MainWindow : Window
     private Version? notifiedVersion;
     private bool checkingUpdate;
     private bool showingUpdates;
-    private bool showingRecycleBin;
     private MountedDrive? drive;
     private SavedConnection? saved;
     private SignInMode signInMode;
@@ -50,7 +49,7 @@ internal partial class MainWindow : Window
         tray = new Forms.NotifyIcon { Icon = appIcon, Text = "FilePoint Lite" };
         trayMenu = new TrayMenu(appIcon, ShowWindow, OpenDrive, ShowRecycleBin, QueueUpdates, () => { exitRequested = true; Close(); },
             () => OpenExternal(WritableFile.RecoveryPath));
-        trayMenu.Opening += (_, _) => trayMenu.RefreshState(drive?.Path, busy || showingRecycleBin, availableUpdate?.Version,
+        trayMenu.Opening += (_, _) => trayMenu.RefreshState(drive?.Path, busy, availableUpdate?.Version,
             Directory.Exists(WritableFile.RecoveryPath), drive?.HasRecycleBin == true);
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += (_, _) => Dispatcher.Invoke(ShowWindow);
@@ -396,7 +395,7 @@ internal partial class MainWindow : Window
 
     private async Task RestoreMissingDrive()
     {
-        if (busy || exitRequested || showingUpdates || showingRecycleBin || drive is not { } mounted || mounted.IsRunning)
+        if (busy || exitRequested || showingUpdates || drive is not { } mounted || mounted.IsRunning)
             return;
 
         SetBusy(true);
@@ -484,12 +483,13 @@ internal partial class MainWindow : Window
 
     private void ShowRecycleBin()
     {
-        if (busy || showingUpdates || showingRecycleBin || drive is not { HasRecycleBin: true } connected)
+        if (busy || showingUpdates || drive is not { HasRecycleBin: true } connected)
             return;
-        ShowWindow();
-        showingRecycleBin = true;
-        try { new RecycleBinWindow(this, connected).ShowDialog(); }
-        finally { showingRecycleBin = false; }
+        if (connected.Path is { } mountPath)
+        {
+            try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(mountPath, FilePointDrive.RecycleBinFolder)) { UseShellExecute = true }); }
+            catch (Exception) { ShowStatus("Windows couldn’t open the FilePoint Recycle Bin."); }
+        }
     }
 
     private void ReportUploadFailure(string path) => Dispatcher.BeginInvoke(() =>
@@ -559,7 +559,7 @@ internal partial class MainWindow : Window
 
     private void ShowUpdates()
     {
-        if (exitRequested || busy || showingUpdates || showingRecycleBin)
+        if (exitRequested || busy || showingUpdates)
             return;
         ShowWindow();
         var window = new UpdateWindow(this, availableUpdate, SetUpdate, updatePreferences, enabled =>

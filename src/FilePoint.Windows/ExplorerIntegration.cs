@@ -19,6 +19,7 @@ internal static partial class ExplorerIntegration
 
     internal static void Register(string mountPath)
     {
+        RegisterRecycleShell();
         Set(Classes, null, "FilePoint");
         Set(Classes, "System.IsPinnedToNameSpaceTree", 1);
         Set(Classes, "SortOrderIndex", 0x42);
@@ -45,6 +46,19 @@ internal static partial class ExplorerIntegration
         using var key = Registry.CurrentUser.OpenSubKey(Hidden, writable: true);
         key?.DeleteValue(Id, false);
         Refresh();
+    }
+
+    internal static void RegisterRecycleShell()
+    {
+        string library = Path.Combine(AppContext.BaseDirectory, "Assets",
+            $"FilePoint.Shell.{typeof(ExplorerIntegration).Assembly.GetName().Version!.ToString(3)}.dll");
+        if (!File.Exists(library)) return;
+        const string recycleClass = @"Software\Classes\CLSID\{D4EB4E87-11D0-4C0A-B6F5-7B786253E902}";
+        Set(recycleClass, null, "Recycle Bin");
+        Set(recycleClass + @"\InProcServer32", null, library);
+        Set(recycleClass + @"\InProcServer32", "ThreadingModel", "Apartment");
+        Set(recycleClass + @"\DefaultIcon", null, Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",-55");
+        Set(recycleClass + @"\ShellFolder", "Attributes", 0x28000000);
     }
 
     internal static void RegisterDriveIcon(string mountPath)
