@@ -82,6 +82,9 @@ internal static class PerformanceTests
         Console.WriteLine($"8 MiB read with 10 ms request latency: {reads} GET requests, {watch.ElapsedMilliseconds} ms");
         var choice = new IconChoice(null, "/__foldericons/icon?id=shared&v=1");
         before = server.Icons;
+        Parallel.For(0, 12, _ => Require(icons.Load(new IconChoice("folder", null), api).Length > 22, "Default folder"));
+        Require(server.Icons == before, "Default blue folders never download server artwork");
+        before = server.Icons;
         Parallel.For(0, 12, _ => Require(icons.Load(choice, api).Length > 22, "Shared icon"));
         int iconRequests = server.Icons - before;
         Console.WriteLine($"12 repeated icon loads: {iconRequests} GET requests");

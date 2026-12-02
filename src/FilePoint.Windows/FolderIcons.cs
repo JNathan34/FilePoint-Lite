@@ -17,6 +17,7 @@ internal sealed class FolderIcons
     private readonly string assetPath = Path.Combine(AppContext.BaseDirectory, "Assets");
     private readonly Dictionary<string, int> codePoints;
     private readonly ConcurrentDictionary<string, byte[]> material = new();
+    private readonly Lazy<byte[]> defaultFolder;
     private sealed record CachedIcon(DateTimeOffset Expires, Lazy<byte[]> Bytes);
     private readonly ConcurrentDictionary<string, CachedIcon> remote = new();
     private readonly IconDiskCache disk;
@@ -30,6 +31,7 @@ internal sealed class FolderIcons
             .Where(parts => parts.Length == 2)
             .GroupBy(parts => parts[0], StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => int.Parse(group.First()[1], NumberStyles.HexNumber));
+        defaultFolder = new Lazy<byte[]>(() => RenderMaterial(codePoints["folder"]));
     }
 
     internal static string FileName(IconChoice choice)
@@ -44,6 +46,12 @@ internal sealed class FolderIcons
 
     internal byte[] Load(IconChoice choice, FilePointApi api)
     {
+        // The normal blue folder is part of FilePoint itself.  Do not make a
+        // disk-cache or HTTP-icon request for every ordinary Explorer folder.
+        // Server manifests can still replace it with a named Material symbol or
+        // a correctly named folder.ico in that specific server folder.
+        if (choice.Material == "folder")
+            return defaultFolder.Value;
         if (choice.Material is { } name && codePoints.TryGetValue(name, out int codePoint))
             return material.GetOrAdd(name, _ => disk.Load("material-v2\n" + name, true, () => RenderMaterial(codePoint)));
 
