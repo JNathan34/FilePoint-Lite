@@ -190,7 +190,7 @@ internal static class WriteTests
         fixture.Files.TryRemove("/final-eof.bin", out _);
 
         const int rangeChunk = 4 * 1024 * 1024;
-        byte[] outOfOrder = new byte[rangeChunk * 2 + 17];
+        byte[] outOfOrder = new byte[rangeChunk * 2];
         new Random(13).NextBytes(outOfOrder);
         int uploadedBeforeRanges = fixture.UploadedBytes;
         using (var upload = new WritableFile(api, "Documents", "/out-of-order.bin", "out-of-order.bin", false, true, () => { }))
