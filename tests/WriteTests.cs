@@ -203,7 +203,8 @@ internal static class WriteTests
                 "Stream the contiguous prefix once an out-of-order write gap closes");
             upload.Save(() => { });
         }
-        Require(fixture.Files["/out-of-order.bin"].SequenceEqual(outOfOrder),
+        Await(() => fixture.Files.TryGetValue("/out-of-order.bin", out var uploadedBytes) &&
+            uploadedBytes.SequenceEqual(outOfOrder),
             "Preserve out-of-order writes while streaming the upload");
         fixture.Files.TryRemove("/out-of-order.bin", out _);
     }
