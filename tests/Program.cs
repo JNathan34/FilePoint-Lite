@@ -99,11 +99,11 @@ internal static class Program
         UpdateTests.Run().GetAwaiter().GetResult();
         RecycleShellTests.Run();
         TestScopedDevices(icons);
-        WriteTests.Run();
 
         if (args.Contains("--native"))
         {
             RecycleShellTests.CheckNativeLibrary();
+            WriteTests.Run();
             TestNative(api, icons, fixture);
             TestRemount(api, icons);
             PerformanceTests.Run();
