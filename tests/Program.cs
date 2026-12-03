@@ -19,6 +19,21 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--metadata-live"))
+        {
+            MetadataTests.RunLive();
+            return;
+        }
+        if (args.Contains("--writes"))
+        {
+            WriteTests.Run();
+            return;
+        }
+        if (args.Contains("--download-start-live"))
+        {
+            DownloadStartTests.RunLive();
+            return;
+        }
         if (args.Contains("--transfers-live"))
         {
             TransferTests.RunLive(args.Contains("--large") ? 1024 : 128);
@@ -134,6 +149,13 @@ internal static class Program
         Require(browserDrive.CreateFile(@"\Drives\Test source\file.txt", DokanNet.FileAccess.ReadAttributes,
             FileShare.Read, FileMode.Open, FileOptions.None, FileAttributes.Normal, browserInfo) == DokanResult.Success,
             "Browser metadata open");
+        Require(browserDrive.GetFileInformation(@"\Drives\Test source\file.txt", out var browserMetadata, browserInfo) == DokanResult.Success &&
+            browserMetadata.Length == 12,
+            "Browser metadata must report actual bytes before the first read, not the allocated listing size");
+        Require(browserDrive.GetFileInformation(@"\Drives\Test source\file.txt", out var pathMetadata, new MockDokanFileInfo()) == DokanResult.Success &&
+            pathMetadata.Length == 12, "Path-only metadata must report the same exact length");
+        Require(browserDrive.FindFilesWithPattern(@"\Drives\Test source", "file.txt", out var selectedFile, new MockDokanFileInfo()) == DokanResult.Success &&
+            selectedFile.Single().Length == 12, "Exact-name file picker lookup must report actual bytes");
         byte[] browserBytes = new byte[12];
         Require(browserDrive.ReadFile(@"\Drives\Test source\file.txt", browserBytes, out int transferred, 0, browserInfo) == DokanResult.Success &&
             transferred == 12 && Encoding.ASCII.GetString(browserBytes) == "0123456789AB",

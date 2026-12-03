@@ -27,6 +27,9 @@ internal sealed class WritableFile : IDisposable
 
     internal string LocalPath { get; }
     internal long Length => needsOriginal ? originalLength : data.Length;
+    // Reading a move source should stream from the server. Hydrate the local
+    // staging file only when an edit actually needs to preserve original bytes.
+    internal bool HasLocalData => !needsOriginal;
     internal FileStream Data { get { EnsureOriginal(); return data; } }
     internal bool IsNew => revision is null;
 

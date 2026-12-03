@@ -302,6 +302,13 @@ internal sealed class FilePointDrive : IDokanOperations
                 lock (open)
                     item = item with { Length = local.Length };
             }
+            else
+            {
+                // Browsers snapshot the size before uploading. Correcting it only
+                // on ReadFile is too late: the promised body length already differs.
+                item = WithFileLength(item);
+                if (open is not null) open.Node = item;
+            }
             information = Info(item);
             return DokanResult.Success;
         }
@@ -329,7 +336,7 @@ internal sealed class FilePointDrive : IDokanOperations
                 item = WithFileLength(item);
                 open.Node = item;
             }
-            if (open.Writable is { } local)
+            if (open.Writable is { HasLocalData: true } local)
             {
                 lock (open)
                 {
@@ -395,11 +402,12 @@ internal sealed class FilePointDrive : IDokanOperations
                 files = [Info(iconFile)];
                 return DokanResult.Success;
             }
+            bool exactName = pattern.IndexOfAny(['*', '?']) < 0;
             files = Children(folder)
                 // Explorer opens the icon files by name. Wildcard enumeration feeds folder copy and delete.
                 .Where(node => node.Data is null || node.VisibleShortcut || NameComparer.Equals(pattern, node.Name))
                 .Where(node => FileSystemName.MatchesWin32Expression(pattern, node.Name))
-                .Select(Info).ToArray();
+                .Select(node => Info(exactName ? WithFileLength(node) : node)).ToArray();
             return DokanResult.Success;
         }
         catch (Exception exception) { return Status(exception); }

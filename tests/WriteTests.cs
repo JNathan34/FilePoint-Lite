@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
+using MockDokanFileInfo = DokanNet.MockDokanFileInfo;
 using FilePoint.Windows;
 using Microsoft.VisualBasic.FileIO;
 
@@ -177,6 +178,28 @@ internal static class WriteTests
         }
         byte[] bytes = new byte[8 * 1024 * 1024 + 17];
         new Random(12).NextBytes(bytes);
+        fixture.Files["/read-start.bin"] = bytes;
+        using (var identity = WindowsIdentity.GetCurrent())
+        {
+            var drive = new FilePointDrive(api, new FolderIcons(), identity.User!, ["Documents"]);
+            var info = new MockDokanFileInfo();
+            const string path = @"\Documents\read-start.bin";
+            Require(drive.CreateFile(path, DokanNet.FileAccess.GenericRead | DokanNet.FileAccess.GenericWrite,
+                FileShare.Read, FileMode.Open, FileOptions.None, FileAttributes.Normal, info) == DokanNet.DokanResult.Success,
+                "Open an existing copy/move source with read/write access");
+            long downloaded = fixture.DownloadedBytes;
+            byte[] first = new byte[64 * 1024];
+            try
+            {
+                Require(drive.ReadFile(path, first, out int count, 0, info) == DokanNet.DokanResult.Success &&
+                    count == first.Length && first.AsSpan().SequenceEqual(bytes.AsSpan(0, first.Length)),
+                    "Read the beginning of a writable source");
+                Require(fixture.DownloadedBytes - downloaded <= 256 * 1024,
+                    "A move source must return the first read without downloading the whole file");
+            }
+            finally { drive.Cleanup(path, info); drive.CloseFile(path, info); }
+        }
+        fixture.Files.TryRemove("/read-start.bin", out _);
         using (var upload = new WritableFile(api, "Documents", "/final-eof.bin", "final-eof.bin", false, true, () => { }))
         {
             upload.Write(bytes, 0, () => { });
@@ -231,6 +254,7 @@ internal static class WriteTests
         internal bool RecycleAvailable { get; set; } = true;
         internal bool RejectRecycle { get; set; }
         internal int Downloads, UploadedBytes;
+        internal long DownloadedBytes;
         internal long StagedLength(string path) =>
             staging.Values.Single(item => item.Path == path).Data.Length;
 
@@ -317,6 +341,7 @@ internal static class WriteTests
                     return new(HttpStatusCode.OK) { Content = new ByteArrayContent([]) { Headers = { ContentLength = bytes.Length } } };
                 Interlocked.Increment(ref Downloads);
                 var range = request.Headers.Range!.Ranges.Single();
+                Interlocked.Add(ref DownloadedBytes, range.To!.Value - range.From!.Value + 1);
                 int start = (int)range.From!.Value, end = (int)range.To!.Value;
                 var content = new ByteArrayContent(bytes[start..(end + 1)]);
                 content.Headers.ContentRange = new ContentRangeHeaderValue(start, end, bytes.Length);
