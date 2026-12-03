@@ -99,6 +99,7 @@ internal static class Program
         UpdateTests.Run().GetAwaiter().GetResult();
         RecycleShellTests.Run();
         TestScopedDevices(icons);
+        TestOfficeLockFiles(icons);
 
         if (args.Contains("--native"))
         {
@@ -137,6 +138,18 @@ internal static class Program
         Require(browserDrive.ReadFile(@"\Drives\Test source\file.txt", browserBytes, out int transferred, 0, browserInfo) == DokanResult.Success &&
             transferred == 12 && Encoding.ASCII.GetString(browserBytes) == "0123456789AB",
             "Browser metadata handle streams the authoritative file length");
+    }
+
+    private static void TestOfficeLockFiles(FolderIcons icons)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        using var api = new FilePointApi(new Uri("https://filepoint.example"), new Fixture());
+        api.UseToken("fixture.header.signature");
+        var drive = new FilePointDrive(api, icons, identity.User!);
+        Require(drive.FindFiles(@"\Test source", out var files, new MockDokanFileInfo()) == DokanResult.Success &&
+            files.Any(file => file.FileName == "file.txt") &&
+            !files.Any(file => file.FileName == "~$file.txt"),
+            "Hide Office temporary lock files while keeping the real document visible");
     }
 
     private static void TestNative(FilePointApi api, FolderIcons icons, Fixture fixture)
@@ -323,7 +336,7 @@ internal static class Program
                 "/api/resources" when HomeScope == "/Connected devices/USB Drive" &&
                     uri.Query == "?source=Home&path=%2F" => Text("""{"files":[{"name":"portable.txt","size":4096}]}"""),
                 "/api/resources" when uri.Query == "?source=Test%20source&path=%2F" => Text("""
-                    {"folders":[{"name":"My folder"},{"name":"ICO folder"},{"name":"Plain folder"}],"files":[{"name":"file.txt","size":4096}]}
+                    {"folders":[{"name":"My folder"},{"name":"ICO folder"},{"name":"Plain folder"}],"files":[{"name":"file.txt","size":4096},{"name":"~$file.txt","size":128}]}
                     """),
                 "/api/resources" when uri.Query == "?source=Test%20source&path=%2FMy%20folder" =>
                     Text("""{"folders":[{"name":"Nested folder"}]}"""),

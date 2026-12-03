@@ -731,7 +731,8 @@ internal sealed class FilePointDrive : IDokanOperations
 
         void AddRemote(RemoteItem item, bool directory)
         {
-            if (!ValidName(item.Name) || item.Name is ".plexpoint-recycle-bin" or ".plexpoint-history")
+            if (!ValidName(item.Name) || (!directory && IsOfficeLockFile(item.Name)) ||
+                item.Name is ".plexpoint-recycle-bin" or ".plexpoint-history")
                 return;
             var entry = new Node(item.Name, folder.Source, folder.Path.TrimEnd('/') + "/" + item.Name,
                 ChildPath(folder, item.Name), directory, Math.Max(item.Size, 0), item.Modified,
@@ -745,6 +746,9 @@ internal sealed class FilePointDrive : IDokanOperations
             entries.TryAdd(item.Name, entry);
         }
     }
+
+    private static bool IsOfficeLockFile(string name) =>
+        name.StartsWith("~$", StringComparison.Ordinal) && name.Length > 2;
 
     private Node? FolderIconFile(Node folder, string requestedName)
     {
