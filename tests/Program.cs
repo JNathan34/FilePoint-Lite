@@ -146,7 +146,7 @@ internal static class Program
         using var api = new FilePointApi(new Uri("https://filepoint.example"), new Fixture());
         api.UseToken("fixture.header.signature");
         var drive = new FilePointDrive(api, icons, identity.User!);
-        Require(drive.FindFiles(@"\Test source", out var files, new MockDokanFileInfo()) == DokanResult.Success &&
+        Require(drive.FindFiles(@"\Drives\Test source", out var files, new MockDokanFileInfo()) == DokanResult.Success &&
             files.Any(file => file.FileName == "file.txt") &&
             !files.Any(file => file.FileName == "~$file.txt"),
             "Hide Office temporary lock files while keeping the real document visible");
