@@ -188,6 +188,24 @@ internal static class WriteTests
                 "A repeated final EOF after flush must not upload the file twice");
         }
         fixture.Files.TryRemove("/final-eof.bin", out _);
+
+        const int rangeChunk = 4 * 1024 * 1024;
+        byte[] outOfOrder = new byte[rangeChunk * 2 + 17];
+        new Random(13).NextBytes(outOfOrder);
+        int uploadedBeforeRanges = fixture.UploadedBytes;
+        using (var upload = new WritableFile(api, "Documents", "/out-of-order.bin", "out-of-order.bin", false, true, () => { }))
+        {
+            upload.Write(outOfOrder.AsSpan(rangeChunk, rangeChunk).ToArray(), rangeChunk, () => { });
+            Require(fixture.UploadedBytes == uploadedBeforeRanges,
+                "Wait for an out-of-order write gap instead of uploading a partial file");
+            upload.Write(outOfOrder.AsSpan(0, rangeChunk).ToArray(), 0, () => { });
+            Require(fixture.UploadedBytes - uploadedBeforeRanges == rangeChunk * 2,
+                "Stream the contiguous prefix once an out-of-order write gap closes");
+            upload.Save(() => { });
+        }
+        Require(fixture.Files["/out-of-order.bin"].SequenceEqual(outOfOrder),
+            "Preserve out-of-order writes while streaming the upload");
+        fixture.Files.TryRemove("/out-of-order.bin", out _);
     }
 
     private static void Await(Func<bool> complete, string description) =>

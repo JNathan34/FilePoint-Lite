@@ -36,7 +36,7 @@ internal sealed class FolderIcons
 
     internal static string FileName(IconChoice choice)
     {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(choice.Material is { } symbol ? "content-v1\n" + symbol : choice.Url ?? ""));
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(choice.Material is { } symbol ? "content-v2-dpi\n" + symbol : choice.Url ?? ""));
         return $".filepoint-icon-{Convert.ToHexStringLower(hash.AsSpan(0, 8))}.ico";
     }
 
@@ -53,7 +53,7 @@ internal sealed class FolderIcons
         if (choice.Material == "folder")
             return defaultFolder.Value;
         if (choice.Material is { } name && codePoints.TryGetValue(name, out int codePoint))
-            return material.GetOrAdd(name, _ => disk.Load("material-v2\n" + name, true, () => RenderMaterial(codePoint)));
+            return material.GetOrAdd(name, _ => disk.Load("material-v3-dpi\n" + name, true, () => RenderMaterial(codePoint)));
 
         if (choice.Url is not { } url)
             throw new FileNotFoundException("FilePoint does not recognize this folder icon.");
@@ -133,7 +133,10 @@ internal sealed class FolderIcons
 
     private static byte[] WriteIcon(Func<int, byte[]> makeImage)
     {
-        int[] sizes = [16, 32, 48, 256];
+        // Explorer's tab strip can request the small system icon at 125%,
+        // 150%, 175% or 250% scaling. Supply native frames rather than making
+        // the Shell enlarge a cached 16px frame in subsequent tabs.
+        int[] sizes = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
         byte[][] images = sizes.Select(makeImage).ToArray();
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);

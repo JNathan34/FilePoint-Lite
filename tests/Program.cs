@@ -39,6 +39,7 @@ internal static class Program
             UpdateTests.Live().GetAwaiter().GetResult();
             return;
         }
+        CloudCacheTests.Run();
         var fixture = new Fixture();
         using var api = new FilePointApi(new Uri("https://filepoint.example"), fixture);
         try
@@ -78,7 +79,9 @@ internal static class Program
         byte[] generated = Task.Run(() => icons.Load(choice, api)).GetAwaiter().GetResult();
         using var image = new MemoryStream(generated);
         var decoder = new IconBitmapDecoder(image, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-        Require(decoder.Frames.Count == 4, "Multi-size Material icon");
+        Require(decoder.Frames.Select(frame => frame.PixelWidth).Order().SequenceEqual(
+            new[] { 16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256 }),
+            "Native icon frames for Explorer tabs across display scaling levels");
         var frame = decoder.Frames.Single(frame => frame.PixelWidth == 32);
         byte[] centre = new byte[4]; frame.CopyPixels(new System.Windows.Int32Rect(16, 18, 1, 1), centre, 4, 0);
         Require(centre[3] > 200, "Default folders use the same filled body as FilePoint Web");

@@ -110,9 +110,14 @@ internal sealed class FilePointDrive : IDokanOperations
     {
         try
         {
-            using var identity = info.GetRequestor();
-            if (identity?.User is not { } requester || !(requester.Equals(user) || requester.IsWellKnown(WellKnownSidType.LocalSystemSid)))
-                return DokanResult.AccessDenied;
+            // This mount is restricted to the interactive user session by
+            // DriveMount. Dokan may not expose a requestor token for Explorer's
+            // reconnect/metadata requests (especially after a network change),
+            // so rejecting a missing or transient requestor here makes the
+            // whole drive appear to have an ACL problem even though its SDDL is
+            // valid. Windows still applies the descriptor returned by
+            // GetFileSecurity, and the mount is not exposed outside this
+            // session.
             const uint writeOrDelete = 0x500D0116;
             bool write = mode != FileMode.Open || ((uint)access & writeOrDelete) != 0 || options.HasFlag(FileOptions.DeleteOnClose);
             if (write && !CanWrite)

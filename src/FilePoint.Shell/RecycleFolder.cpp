@@ -81,7 +81,8 @@ static std::unique_ptr<Result> Request(DWORD operation,const std::vector<std::ws
 
 class View final : public IShellView {
     LONG refs=1;
-    HWND window=nullptr, list=nullptr, status=nullptr, buttons[5]{};
+    HWND window=nullptr, list=nullptr, status=nullptr, toolbar=nullptr;
+    HIMAGELIST commandImages=nullptr;
     IShellBrowser* browser=nullptr;
     FOLDERSETTINGS settings{FVM_DETAILS,FWF_AUTOARRANGE};
     std::vector<Row> rows;
@@ -148,11 +149,13 @@ class View final : public IShellView {
     void EnableButtons() {
         if(!list) return;
         bool selected=ListView_GetSelectedCount(list)>0;
-        EnableWindow(buttons[0],!busy);
-        EnableWindow(buttons[1],!busy&&canRestore&&selected);
-        EnableWindow(buttons[2],!busy&&canRestore&&!rows.empty());
-        EnableWindow(buttons[3],!busy&&canDelete&&!rows.empty());
-        EnableWindow(buttons[4],!busy&&canDelete&&selected);
+        SendMessageW(toolbar,TB_ENABLEBUTTON,RefreshId,MAKELONG(!busy,0));
+        SendMessageW(toolbar,TB_ENABLEBUTTON,RestoreId,MAKELONG(!busy&&canRestore&&selected,0));
+        SendMessageW(toolbar,TB_ENABLEBUTTON,RestoreAllId,MAKELONG(!busy&&canRestore&&!rows.empty(),0));
+        SendMessageW(toolbar,TB_ENABLEBUTTON,EmptyId,MAKELONG(!busy&&canDelete&&!rows.empty(),0));
+        SendMessageW(toolbar,TB_ENABLEBUTTON,DeleteId,MAKELONG(!busy&&canDelete&&selected,0));
+        SendMessageW(toolbar,TB_HIDEBUTTON,RestoreId,MAKELONG(!selected,0));
+        SendMessageW(toolbar,TB_HIDEBUTTON,DeleteId,MAKELONG(!selected,0));
     }
     void Command(int command) {
         if(busy) return;
@@ -197,24 +200,25 @@ class View final : public IShellView {
             canRestore=result->restore; canDelete=result->remove; rows=std::move(result->rows); Fill();
             std::wstring text=rows.empty()?L"The Recycle Bin is empty.":std::to_wstring(rows.size())+L" deleted items";
             SetWindowTextW(status,text.c_str());
+            ShowWindow(status,SW_HIDE);
             if(browser)browser->SetStatusTextSB(text.c_str());
         } else {
+            ShowWindow(status,SW_SHOW);
             SetWindowTextW(status,result?result->error.c_str():L"Select Refresh to try again.");
             // Preserve the last displayed list on a network failure. Stale actions
             // are validated against the current server bin by the bridge.
         }
         EnableButtons();
+        RECT rect{}; GetClientRect(window,&rect); Layout(rect.right,rect.bottom);
     }
     void Layout(int width,int height) {
         auto scale=[&](int value){return MulDiv(value,GetDpiForWindow(window),96);};
-        int x=scale(12), y=scale(12); const int widths[]={78,135,112,142,145};
-        for(int i=0;i<5;i++) {
-            int itemWidth=scale(widths[i]);
-            if(x>scale(12) && x+itemWidth>width-scale(12)) { x=scale(12); y+=scale(38); }
-            MoveWindow(buttons[i],x,y,itemWidth,scale(30),TRUE); x+=itemWidth+scale(8);
-        }
-        int top=y+scale(42);
-        MoveWindow(list,0,top,width,std::max(0,height-top-scale(34)),TRUE);
+        MoveWindow(toolbar,0,0,width,scale(40),TRUE);
+        SendMessageW(toolbar,TB_AUTOSIZE,0,0);
+        RECT bar{}; GetWindowRect(toolbar,&bar);
+        int top=bar.bottom-bar.top;
+        int footer=IsWindowVisible(status)?scale(34):0;
+        MoveWindow(list,0,top,width,std::max(0,height-top-footer),TRUE);
         MoveWindow(status,scale(14),std::max(top,height-scale(28)),std::max(0,width-scale(28)),scale(24),TRUE);
     }
     void CreateControls() {
@@ -226,13 +230,28 @@ class View final : public IShellView {
         background=CreateSolidBrush(bg);
         NONCLIENTMETRICSW metrics{sizeof(metrics)}; SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS,sizeof(metrics),&metrics,0,GetDpiForWindow(window));
         font=CreateFontIndirectW(&metrics.lfMessageFont);
-        const wchar_t* names[]={L"Refresh",L"Restore selected",L"Restore all",L"Empty Recycle Bin",L"Delete permanently"};
-        const int ids[]={RefreshId,RestoreId,RestoreAllId,EmptyId,DeleteId};
+        toolbar=CreateWindowExW(0,TOOLBARCLASSNAMEW,nullptr,WS_CHILD|WS_VISIBLE|WS_TABSTOP|TBSTYLE_FLAT|TBSTYLE_LIST|TBSTYLE_WRAPABLE|CCS_NORESIZE|CCS_NOPARENTALIGN|CCS_NODIVIDER,0,0,0,0,window,nullptr,module,nullptr);
+        SendMessageW(toolbar,TB_BUTTONSTRUCTSIZE,sizeof(TBBUTTON),0);
+        SendMessageW(toolbar,TB_SETEXTENDEDSTYLE,0,TBSTYLE_EX_MIXEDBUTTONS|TBSTYLE_EX_DOUBLEBUFFER);
+        SendMessageW(toolbar,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+        SetWindowTheme(toolbar,dark?L"DarkMode_Explorer":L"Explorer",nullptr);
+        int iconSize=MulDiv(20,GetDpiForWindow(window),96);
+        commandImages=ImageList_Create(iconSize,iconSize,ILC_COLOR32,5,0);
+        const wchar_t* names[]={L"Empty Recycle Bin",L"Restore all items",L"Restore selected items",L"Delete permanently",L"Refresh"};
+        const int ids[]={EmptyId,RestoreAllId,RestoreId,DeleteId,RefreshId};
+        const SHSTOCKICONID stock[]={SIID_DELETE,SIID_FOLDERBACK,SIID_FOLDERBACK,SIID_DELETE,SIID_FOLDER};
         for(int i=0;i<5;i++) {
-            buttons[i]=CreateWindowExW(0,L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|WS_TABSTOP|(dark?BS_OWNERDRAW:BS_PUSHBUTTON),0,0,0,0,window,reinterpret_cast<HMENU>(static_cast<INT_PTR>(ids[i])),module,nullptr);
-            SendMessageW(buttons[i],WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
-            SetWindowTheme(buttons[i],dark?L"DarkMode_Explorer":L"Explorer",nullptr);
+            SHSTOCKICONINFO icon{sizeof(icon)};
+            int image=I_IMAGENONE;
+            if(i!=4 && SUCCEEDED(SHGetStockIconInfo(stock[i],SHGSI_ICON|SHGSI_SMALLICON,&icon))) {
+                image=ImageList_AddIcon(commandImages,icon.hIcon); DestroyIcon(icon.hIcon);
+            }
+            TBBUTTON button{}; button.iBitmap=image; button.idCommand=ids[i]; button.fsState=TBSTATE_ENABLED;
+            button.fsStyle=BTNS_BUTTON|BTNS_AUTOSIZE|BTNS_SHOWTEXT; button.iString=reinterpret_cast<INT_PTR>(names[i]);
+            SendMessageW(toolbar,TB_ADDBUTTONSW,1,reinterpret_cast<LPARAM>(&button));
         }
+        SendMessageW(toolbar,TB_SETIMAGELIST,0,reinterpret_cast<LPARAM>(commandImages));
+        SendMessageW(toolbar,TB_SETPADDING,0,MAKELPARAM(MulDiv(20,GetDpiForWindow(window),96),MulDiv(16,GetDpiForWindow(window),96)));
         list=CreateWindowExW(0,WC_LISTVIEWW,L"Deleted items",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_SHOWSELALWAYS,0,0,0,0,window,nullptr,module,nullptr);
         SendMessageW(list,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
         ListView_SetExtendedListViewStyle(list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
@@ -241,7 +260,7 @@ class View final : public IShellView {
         ListView_SetBkColor(list,bg); ListView_SetTextBkColor(list,bg); ListView_SetTextColor(list,fg);
         SHFILEINFOW info{}; auto images=reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"folder",FILE_ATTRIBUTE_DIRECTORY,&info,sizeof(info),SHGFI_SYSICONINDEX|SHGFI_SMALLICON|SHGFI_USEFILEATTRIBUTES));
         ListView_SetImageList(list,images,LVSIL_SMALL);
-        const wchar_t* columns[]={L"Name",L"Original location",L"Date deleted",L"Type"};
+        const wchar_t* columns[]={L"Name",L"Original Location",L"Date Deleted",L"Item type"};
         const int widths[]={240,360,180,140};
         for(int i=0;i<4;i++) { LVCOLUMNW column{}; column.mask=LVCF_TEXT|LVCF_WIDTH; column.pszText=const_cast<LPWSTR>(columns[i]); column.cx=MulDiv(widths[i],GetDpiForWindow(window),96); ListView_InsertColumn(list,i,&column); }
         status=CreateWindowExW(0,L"STATIC",L"Loading deleted items...",WS_CHILD|WS_VISIBLE,0,0,0,0,window,nullptr,module,nullptr);
@@ -313,7 +332,7 @@ class View final : public IShellView {
     }
 public:
     View() { InterlockedIncrement(&objects); InitializeCriticalSection(&gate); }
-    ~View() { if(browser) browser->Release(); if(font) DeleteObject(font); if(background) DeleteObject(background); DeleteCriticalSection(&gate); InterlockedDecrement(&objects); }
+    ~View() { if(browser) browser->Release(); if(commandImages) ImageList_Destroy(commandImages); if(font) DeleteObject(font); if(background) DeleteObject(background); DeleteCriticalSection(&gate); InterlockedDecrement(&objects); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out) override {
         if(!out) return E_POINTER; *out=nullptr;
         if(iid==IID_IUnknown||iid==IID_IShellView||iid==IID_IOleWindow) *out=static_cast<IShellView*>(this);
@@ -337,7 +356,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateViewWindow(IShellView*,LPCFOLDERSETTINGS fs,IShellBrowser* host,RECT* rect,HWND* hwnd) override {
         if(!host||!rect||!hwnd)return E_POINTER;
         browser=host; browser->AddRef(); if(fs) settings=*fs;
-        INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES}; InitCommonControlsEx(&controls);
+        INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_BAR_CLASSES}; InitCommonControlsEx(&controls);
         WNDCLASSW wc{}; wc.lpfnWndProc=WindowProc; wc.hInstance=module; wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.lpszClassName=L"FilePoint.RecycleView";
         RegisterClassW(&wc); HWND parent; host->GetWindow(&parent);
         *hwnd=CreateWindowExW(WS_EX_CONTROLPARENT,wc.lpszClassName,L"FilePoint Recycle Bin",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,

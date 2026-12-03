@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.Http;
 using System.Text.Json;
@@ -17,6 +18,7 @@ internal sealed class WritableFile : IDisposable
     private bool dirty;
     private long writtenPrefix;
     private long uploadedLength;
+    private readonly List<(long Start, long End)> writtenRanges = [];
     private byte[]? chunk;
     private bool deferUpload;
     private bool needsOriginal;
@@ -89,9 +91,11 @@ internal sealed class WritableFile : IDisposable
             // The server accepts sequential chunks. Replay from disk if an app rewrites one.
             TryCancel();
             deferUpload = true;
+            writtenRanges.Clear();
+            writtenPrefix = 0;
         }
-        if (offset <= writtenPrefix)
-            writtenPrefix = Math.Max(writtenPrefix, offset + data.Length);
+        if (!deferUpload)
+            RegisterWrittenRange(offset, data.Length);
         if (deferUpload || writtenPrefix - uploadedLength < ChunkSize)
             return;
         try
@@ -103,6 +107,29 @@ internal sealed class WritableFile : IDisposable
             // Finish staging locally. Save retries against the original revision.
             TryCancel();
             deferUpload = true;
+        }
+    }
+
+    private void RegisterWrittenRange(long offset, int length)
+    {
+        long start = offset;
+        long end = checked(offset + (long)length);
+        int index = 0;
+        while (index < writtenRanges.Count && writtenRanges[index].End < start)
+            index++;
+
+        while (index < writtenRanges.Count && writtenRanges[index].Start <= end)
+        {
+            start = Math.Min(start, writtenRanges[index].Start);
+            end = Math.Max(end, writtenRanges[index].End);
+            writtenRanges.RemoveAt(index);
+        }
+        writtenRanges.Insert(index, (start, end));
+
+        while (writtenRanges.Count > 0 && writtenRanges[0].Start <= writtenPrefix)
+        {
+            writtenPrefix = Math.Max(writtenPrefix, writtenRanges[0].End);
+            writtenRanges.RemoveAt(0);
         }
     }
 
