@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -163,9 +164,11 @@ internal sealed class WritableFile : IDisposable
             if (upload is not null)
             {
                 try { Commit(keepAlive); }
-                catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
+                catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound ||
+                    (error.StatusCode == HttpStatusCode.Unauthorized && upload is { } pending && api.UploadSessionChanged(pending)))
                 {
-                    // A handle can sit idle long enough for the server to expire its staging session.
+                    // The server can expire a staging session or its original
+                    // token while a handle is open. Restage using the same revision.
                     TryCancel();
                     Commit(keepAlive);
                 }
@@ -190,7 +193,7 @@ internal sealed class WritableFile : IDisposable
             int count = (int)Math.Min(chunk.Length, length - uploadedLength);
             Data.Position = uploadedLength;
             Data.ReadExactly(chunk.AsSpan(0, count));
-            api.WriteChunk(upload.Upload, uploadedLength, chunk, count);
+            api.WriteChunk(upload, uploadedLength, chunk, count);
             uploadedLength += count;
         }
     }
@@ -199,7 +202,7 @@ internal sealed class WritableFile : IDisposable
     {
         UploadThrough(Data.Length, keepAlive);
         keepAlive();
-        var committed = api.CommitWrite(upload!.Upload, Data.Length);
+        var committed = api.CommitWrite(upload!, Data.Length);
         upload = null;
         uploadedLength = 0;
         if (committed.Length != Data.Length || string.IsNullOrEmpty(committed.Revision))
@@ -226,7 +229,7 @@ internal sealed class WritableFile : IDisposable
         path = newPath;
         var current = api.BeginWrite(source, path, true);
         revision = current.Revision;
-        api.CancelWrite(current.Upload);
+        api.CancelWrite(current);
     }
 
     public void Dispose()
@@ -243,7 +246,7 @@ internal sealed class WritableFile : IDisposable
         if (upload is not { } pending)
             return;
         upload = null;
-        try { api.CancelWrite(pending.Upload); }
+        try { api.CancelWrite(pending); }
         catch (Exception error) when (IsTransferError(error))
         {
             // The server expires incomplete staging sessions.

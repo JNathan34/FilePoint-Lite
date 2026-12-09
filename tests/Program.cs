@@ -66,6 +66,7 @@ internal static class Program
         Require(api.Login("A + B", "p+%£", "123456") == "fixture.header.signature", "Password login");
         Require(api.GetAccount().Scopes[0].Name == "Test source", "Account scopes");
         TestRememberedSignIn();
+        SessionTests.Run();
         Require(api.GetConnectedDevices().Any(device => device.Name == "USB Drive" && device.Status == "ready"),
             "Use the web app's authenticated device feed");
         Require(api.GetDiskSpace() == new DiskSpace(20_000_000_000, 7_000_000_000),
@@ -122,6 +123,7 @@ internal static class Program
             RecycleShellTests.CheckNativeLibrary();
             WriteTests.Run();
             TestNative(api, icons, fixture);
+            TestUnavailableCapacity(icons);
             TestRemount(api, icons);
             PerformanceTests.Run();
         }
@@ -262,6 +264,26 @@ internal static class Program
         catch (Exception error) when (error is UnauthorizedAccessException or IOException) { blocked = true; }
         Require(blocked && !File.Exists(Path.Combine(source, "blocked.txt")), "Read-only mount");
         Console.WriteLine("Passed native mount, server capacity, file open, Shell icons, and read-only enforcement.");
+    }
+
+    private static void TestUnavailableCapacity(FolderIcons icons)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        using var api = new FilePointApi(new Uri("https://filepoint.example"),
+            new Fixture { HomeScope = "/Connected devices/USB Drive" });
+        api.UseToken("fixture.header.signature");
+        using var host = new DriveMount(new FilePointDrive(api, icons, identity.User!));
+        Require(Directory.GetDirectories(host.Path).Length > 0,
+            "Windows can browse a drive without capacity statistics");
+        try
+        {
+            long size = new DriveInfo(host.Path).TotalSize;
+            throw new InvalidOperationException($"Windows returned {size} bytes for a drive with unavailable capacity.");
+        }
+        catch (IOException error)
+        {
+            Require((error.HResult & 0xffff) == 50, "Windows reports unavailable capacity as ERROR_NOT_SUPPORTED");
+        }
     }
 
     private static void TestRemount(FilePointApi api, FolderIcons icons)

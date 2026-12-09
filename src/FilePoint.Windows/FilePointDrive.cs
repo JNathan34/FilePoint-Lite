@@ -453,10 +453,11 @@ internal sealed class FilePointDrive : IDokanOperations
                 {
                     // Keep the last known reading through brief server or network outages.
                 }
-                spaceExpires = DateTimeOffset.UtcNow.AddSeconds(30);
+                spaceExpires = DateTimeOffset.UtcNow.AddSeconds(diskSpace is null ? 5 : 30);
             }
             if (diskSpace is not { } space)
-                return DokanResult.NotImplemented;
+                // NotImplemented tells Dokan to advertise a synthetic 1 GB volume.
+                return (NtStatus)0xC00000BB; // STATUS_NOT_SUPPORTED
             available = free = space.Free;
             total = space.Total;
             return DokanResult.Success;

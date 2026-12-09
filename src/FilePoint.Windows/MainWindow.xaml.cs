@@ -36,6 +36,7 @@ internal partial class MainWindow : Window
     private SignInMode signInMode;
     private bool busy;
     private bool exitRequested;
+    private bool checkingSession;
     private bool recoveryPending;
     private bool retrySavedConnection;
 
@@ -184,6 +185,7 @@ internal partial class MainWindow : Window
         {
             SavedConnection.Forget();
             saved = null;
+            drive?.ForgetPassword();
             TokenInput.Clear();
             RememberToken.IsChecked = false;
             RememberLogin.IsChecked = false;
@@ -336,6 +338,7 @@ internal partial class MainWindow : Window
                         new SavedConnection(server.AbsoluteUri, code.Length > 0 ? drive.SessionToken : null, user, secret);
                     connection.Save();
                     saved = connection;
+                    drive.RememberPassword(connection);
                 }
                 else if (reconnect is null && !remember)
                 {
@@ -434,7 +437,15 @@ internal partial class MainWindow : Window
             return;
         }
         if (mounted.IsRunning)
+        {
+            if (!checkingSession && mounted.SessionRenewalDue)
+            {
+                checkingSession = true;
+                try { await Task.Run(mounted.RenewSessionIfNeeded); }
+                finally { checkingSession = false; }
+            }
             return;
+        }
 
         SetBusy(true);
         BrowseButton.IsEnabled = false;

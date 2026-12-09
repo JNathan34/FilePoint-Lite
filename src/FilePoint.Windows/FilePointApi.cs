@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -34,7 +35,10 @@ internal sealed record RecycleResult(RecycledItem[]? Recycled);
 internal sealed record RecycleChange(bool Changed, string? Message);
 internal sealed record FolderIconSetting(string? Icon);
 internal sealed record NativeWriteCapabilities(int Protocol, string[]? Sources);
-internal sealed record NativeUpload(string Upload, long Length, string? Revision);
+internal sealed record NativeUpload(string Upload, long Length, string? Revision)
+{
+    internal AuthenticationHeaderValue? Authorization { get; init; }
+}
 internal sealed record NativeCommit(long Length, string Revision);
 
 internal sealed class VerificationRequiredException : Exception;
@@ -46,17 +50,25 @@ internal sealed class FilePointApi : IDisposable
     private const string RecycleEndpoint = "/__foldericons/recycle-bin";
     private readonly HttpClient client;
     private readonly HttpClient operations;
+    private readonly TimeProvider clock;
+    private readonly object sessionLock = new();
+    private volatile Session? session;
+    private volatile SavedConnection? rememberedPassword;
+    private sealed record Session(AuthenticationHeaderValue Authorization, string CacheToken,
+        DateTimeOffset Expires, DateTimeOffset RenewAfter);
+
     internal Uri RecycleBinPage => new(client.BaseAddress!, "/?plexpointRecycleBin=1");
     // Partition cached artwork by server and authenticated session; never store
     // the token itself in a cache filename or metadata file.
     internal string IconCacheScope => client.BaseAddress!.AbsoluteUri + "\n" +
-        client.DefaultRequestHeaders.Authorization?.Parameter;
+        session?.CacheToken;
 
-    internal FilePointApi(Uri address, HttpMessageHandler? handler = null)
+    internal FilePointApi(Uri address, HttpMessageHandler? handler = null, TimeProvider? clock = null)
     {
         if (address.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(address.UserInfo)
             || address.AbsolutePath != "/" || address.Query.Length != 0 || address.Fragment.Length != 0)
             throw new ArgumentException("Enter the HTTPS address of your FilePoint server, without a path.");
+        this.clock = clock ?? TimeProvider.System;
         handler ??= new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -80,6 +92,13 @@ internal sealed class FilePointApi : IDisposable
 
     internal string Login(string username, string password, string otp)
     {
+        var token = RequestLogin(username, password, otp);
+        session = CreateSession(token, renewable: true);
+        return token;
+    }
+
+    private string RequestLogin(string username, string password, string otp)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, Query("/api/auth/login", ("username", username)));
         request.Headers.Add("X-Password", Uri.EscapeDataString(password));
         if (otp.Length != 0)
@@ -88,30 +107,31 @@ internal sealed class FilePointApi : IDisposable
         if (response.StatusCode == HttpStatusCode.Forbidden && otp.Length == 0 && RequiresVerification(response))
             throw new VerificationRequiredException();
         Check(response);
-        var token = response.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim();
-        UseToken(token);
-        return token;
+        return ReadToken(response);
     }
 
     internal Account RestoreAccount(SavedConnection connection)
     {
         if (!string.Equals(connection.Address, client.BaseAddress!.AbsoluteUri, StringComparison.Ordinal))
             throw new ArgumentException("The saved sign-in belongs to a different server.");
+        ForgetPassword();
         if (connection.Token is { Length: > 0 } token)
         {
-            UseToken(token);
+            session = CreateSession(token, renewable: connection.HasPassword);
             try { return GetAccount(); }
             catch (HttpRequestException error) when (connection.HasPassword &&
                 error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                client.DefaultRequestHeaders.Authorization = null;
+                session = null;
             }
         }
 
         if (!connection.HasPassword)
             throw new InvalidDataException("FilePoint couldn’t read the saved sign-in.");
         Login(connection.Username!, connection.Password!, "");
-        return GetAccount();
+        var account = GetAccount();
+        RememberPassword(connection with { Token = null });
+        return account;
     }
 
     private static bool RequiresVerification(HttpResponseMessage response)
@@ -136,11 +156,119 @@ internal sealed class FilePointApi : IDisposable
 
     internal void UseToken(string token)
     {
-        if (token.Length > 8192 || token.Count(c => c == '.') != 2
-            || token.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-')))
+        ForgetPassword();
+        session = CreateSession(token, renewable: false);
+    }
+
+    internal void RememberPassword(SavedConnection connection)
+    {
+        if (connection is { HasPassword: true, Token: null } && connection.Address == client.BaseAddress!.AbsoluteUri)
+            rememberedPassword = connection;
+    }
+
+    internal void ForgetPassword() => rememberedPassword = null;
+
+    internal bool SessionRenewalDue => session is { } current && current.RenewAfter <= clock.GetUtcNow();
+
+    internal void RenewSessionIfNeeded()
+    {
+        if (!SessionRenewalDue)
+            return;
+
+        lock (sessionLock)
+        {
+            var now = clock.GetUtcNow();
+            if (session is not { } current || current.RenewAfter > now)
+                return;
+
+            try
+            {
+                string token;
+                if (current.Expires > now)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, "/api/auth/renew");
+                    request.Headers.Authorization = current.Authorization;
+                    using var response = client.Send(request);
+                    Check(response);
+                    token = ReadToken(response);
+                }
+                else if (rememberedPassword is { } connection)
+                {
+                    token = RequestLogin(connection.Username!, connection.Password!, "");
+                }
+                else
+                {
+                    session = current with { RenewAfter = DateTimeOffset.MaxValue };
+                    return;
+                }
+
+                session = CreateSession(token, renewable: true, current.CacheToken);
+            }
+            catch (VerificationRequiredException)
+            {
+                rememberedPassword = null;
+            }
+            catch (HttpRequestException error) when (current.Expires <= now &&
+                error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                rememberedPassword = null;
+            }
+            catch (Exception error) when (error is HttpRequestException or IOException or
+                InvalidDataException or OperationCanceledException or ObjectDisposedException)
+            {
+                // File requests keep their original server error if the session
+                // could not be renewed.
+            }
+            finally
+            {
+                if (ReferenceEquals(session, current))
+                    session = current with { RenewAfter = clock.GetUtcNow().AddSeconds(30) };
+            }
+        }
+    }
+
+    private static bool IsToken(string token) => token.Length <= 8192 && token.Count(c => c == '.') == 2 &&
+        token.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+
+    private static string ReadToken(HttpResponseMessage response)
+    {
+        var token = response.Content.ReadAsStringAsync().GetAwaiter().GetResult().Trim();
+        return IsToken(token) ? token : throw new InvalidDataException("FilePoint returned an invalid session token.");
+    }
+
+    private Session CreateSession(string token, bool renewable, string? cacheToken = null)
+    {
+        if (!IsToken(token))
             throw new ArgumentException("Enter a valid FilePoint API token.");
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        operations.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var expires = renewable ? TokenExpiration(token) : DateTimeOffset.MaxValue;
+        var now = clock.GetUtcNow();
+        var lead = TimeSpan.FromTicks(Math.Clamp((expires - now).Ticks / 2, 0, TimeSpan.FromMinutes(15).Ticks));
+        var renewAfter = expires == DateTimeOffset.MaxValue ? expires : expires - lead;
+        return new(new AuthenticationHeaderValue("Bearer", token), cacheToken ?? token, expires, renewAfter);
+    }
+
+    private static DateTimeOffset TokenExpiration(string token)
+    {
+        int start = token.IndexOf('.') + 1;
+        try
+        {
+            using var payload = JsonDocument.Parse(Base64Url.DecodeFromChars(token.AsSpan(start, token.LastIndexOf('.') - start)));
+            if (payload.RootElement.ValueKind == JsonValueKind.Object &&
+                payload.RootElement.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number &&
+                exp.TryGetInt64(out long seconds))
+                return DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        catch (Exception error) when (error is FormatException or JsonException or ArgumentOutOfRangeException)
+        {
+            // Older servers and fixtures can return tokens without an expiry claim.
+        }
+        return DateTimeOffset.MaxValue;
+    }
+
+    private AuthenticationHeaderValue? GetAuthorization()
+    {
+        RenewSessionIfNeeded();
+        return session?.Authorization;
     }
 
     internal Account GetAccount() => Get<Account>("/api/users?id=self");
@@ -199,10 +327,15 @@ internal sealed class FilePointApi : IDisposable
             throw new InvalidDataException("FilePoint could not confirm the item reached its recycle bin.");
     }
 
-    internal NativeUpload BeginWrite(string source, string path, bool existing, string? revision = null) =>
-        NativeRequest<NativeUpload>(HttpMethod.Post,
+    internal NativeUpload BeginWrite(string source, string path, bool existing, string? revision = null)
+    {
+        // The server binds a staging upload to its original bearer token.
+        var authorization = GetAuthorization();
+        var upload = NativeRequest<NativeUpload>(HttpMethod.Post,
             Query(NativeFiles, ("source", source), ("path", path), ("mode", existing ? "edit" : "create"),
-                ("revision", revision ?? "")));
+                ("revision", revision ?? "")), authorization: authorization);
+        return upload with { Authorization = authorization };
+    }
 
     internal void CreateDirectory(string source, string path) =>
         NativeRequest<JsonElement>(HttpMethod.Post, Query(NativeFiles,
@@ -226,23 +359,29 @@ internal sealed class FilePointApi : IDisposable
             throw new IOException("FilePoint could not confirm the server move.");
     }
 
-    internal void WriteChunk(string upload, long offset, byte[] bytes, int count)
+    internal void WriteChunk(NativeUpload upload, long offset, byte[] bytes, int count)
     {
         using var content = new ByteArrayContent(bytes, 0, count);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         NativeRequest<JsonElement>(HttpMethod.Put, Query(NativeFiles,
-            ("upload", upload), ("offset", offset.ToString(CultureInfo.InvariantCulture))), content);
+            ("upload", upload.Upload), ("offset", offset.ToString(CultureInfo.InvariantCulture))), content, upload.Authorization);
     }
 
-    internal NativeCommit CommitWrite(string upload, long length) => NativeRequest<NativeCommit>(HttpMethod.Patch,
-        Query(NativeFiles, ("upload", upload), ("length", length.ToString(CultureInfo.InvariantCulture))));
+    internal NativeCommit CommitWrite(NativeUpload upload, long length) => NativeRequest<NativeCommit>(HttpMethod.Patch,
+        Query(NativeFiles, ("upload", upload.Upload), ("length", length.ToString(CultureInfo.InvariantCulture))),
+        authorization: upload.Authorization);
 
-    internal void CancelWrite(string upload) => NativeRequest<JsonElement>(HttpMethod.Delete,
-        Query(NativeFiles, ("upload", upload)));
+    internal void CancelWrite(NativeUpload upload) => NativeRequest<JsonElement>(HttpMethod.Delete,
+        Query(NativeFiles, ("upload", upload.Upload)), authorization: upload.Authorization);
 
-    private T NativeRequest<T>(HttpMethod method, string path, HttpContent? content = null)
+    internal bool UploadSessionChanged(NativeUpload upload) =>
+        GetAuthorization() is { } current && !Equals(current, upload.Authorization);
+
+    private T NativeRequest<T>(HttpMethod method, string path, HttpContent? content = null,
+        AuthenticationHeaderValue? authorization = null)
     {
         using var request = new HttpRequestMessage(method, path) { Content = content };
+        request.Headers.Authorization = authorization ?? GetAuthorization();
         using var response = operations.Send(request);
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException($"FilePoint could not complete the file operation (HTTP {(int)response.StatusCode}).",
@@ -277,6 +416,7 @@ internal sealed class FilePointApi : IDisposable
 
         var url = IconQuery("/__foldericons/icon", source, path);
         using var request = new HttpRequestMessage(HttpMethod.Head, url);
+        request.Headers.Authorization = GetAuthorization();
         using var response = client.Send(request);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
@@ -292,6 +432,7 @@ internal sealed class FilePointApi : IDisposable
             throw new InvalidDataException("FilePoint returned an invalid icon link.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = GetAuthorization();
         using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
         const int maxSize = 8 * 1024 * 1024;
@@ -312,6 +453,7 @@ internal sealed class FilePointApi : IDisposable
     {
         // The listing can report allocated disk blocks. The download reports the actual byte length.
         using var request = new HttpRequestMessage(HttpMethod.Head, DownloadUrl(source, path));
+        request.Headers.Authorization = GetAuthorization();
         using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead);
         Check(response);
         return response.Content.Headers.ContentLength is { } length
@@ -322,6 +464,7 @@ internal sealed class FilePointApi : IDisposable
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var request = new HttpRequestMessage(HttpMethod.Get, DownloadUrl(source, path));
+        request.Headers.Authorization = GetAuthorization();
         request.Headers.Range = new RangeHeaderValue(offset, offset + count - 1);
         using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
@@ -345,7 +488,9 @@ internal sealed class FilePointApi : IDisposable
 
     private T Get<T>(string path)
     {
-        using var response = client.GetAsync(path).GetAwaiter().GetResult();
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = GetAuthorization();
+        using var response = client.Send(request);
         Check(response);
         using var data = response.Content.ReadAsStream();
         return JsonSerializer.Deserialize<T>(data, Json) ?? throw new InvalidDataException("FilePoint returned an empty response.");

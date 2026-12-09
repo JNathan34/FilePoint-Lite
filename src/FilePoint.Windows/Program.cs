@@ -52,10 +52,15 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
     internal string Username => account.Username;
     internal string? Path => mount?.Path;
     internal bool IsRunning => mount?.IsRunning == true;
+    internal bool SessionRenewalDue => api.SessionRenewalDue;
     internal bool HasRecycleBin { get; } = hasRecycleBin;
     internal bool CanRestore => account.CanRestore;
     internal bool CanDelete => account.CanDelete;
     internal string? SessionToken { get; } = sessionToken;
+
+    internal void RememberPassword(SavedConnection connection) => api.RememberPassword(connection);
+    internal void ForgetPassword() => api.ForgetPassword();
+    internal void RenewSessionIfNeeded() => api.RenewSessionIfNeeded();
 
     internal RecycledItem[] ListRecycledItems() => api.ListRecycledItems();
 
