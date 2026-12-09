@@ -94,6 +94,8 @@ internal sealed class FilePointDrive : IDokanOperations
 
     private static NtStatus Status(Exception exception) => exception switch
     {
+        OperationCanceledException => NtStatus.IoTimeout,
+        _ when FilePointApi.IsConnectionFailure(exception) => (NtStatus)0xC000023C, // STATUS_NETWORK_UNREACHABLE
         FileNotFoundException => DokanResult.FileNotFound,
         DirectoryNotFoundException => DokanResult.PathNotFound,
         HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden } => DokanResult.AccessDenied,
@@ -393,6 +395,9 @@ internal sealed class FilePointDrive : IDokanOperations
         files = [];
         try
         {
+            // Listing a root or resolving a nested folder can make several bounded HTTP
+            // requests. Keep Dokan from dropping the whole drive while they time out.
+            using var heartbeat = new System.Threading.Timer(_ => info.TryResetTimeout(60_000), null, 10_000, 10_000);
             var folder = (info.Context as OpenFile)?.Node ?? Resolve(name);
             if (!folder.Directory)
                 return DokanResult.NotADirectory;

@@ -57,7 +57,14 @@ internal sealed class FilePointApi : IDisposable
         if (address.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(address.UserInfo)
             || address.AbsolutePath != "/" || address.Query.Length != 0 || address.Fragment.Length != 0)
             throw new ArgumentException("Enter the HTTPS address of your FilePoint server, without a path.");
-        handler ??= new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+        handler ??= new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            PooledConnectionIdleTimeout = TimeSpan.FromSeconds(15),
+            PooledConnectionLifetime = TimeSpan.FromSeconds(30)
+        };
         client = new HttpClient(handler, disposeHandler: false)
         {
             BaseAddress = address,
@@ -65,6 +72,11 @@ internal sealed class FilePointApi : IDisposable
         };
         operations = new HttpClient(handler) { BaseAddress = address, Timeout = TimeSpan.FromMinutes(5) };
     }
+
+    internal static bool IsConnectionFailure(Exception error) =>
+        error is OperationCanceledException or HttpIOException or
+        HttpRequestException { StatusCode: null or HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout };
 
     internal string Login(string username, string password, string otp)
     {

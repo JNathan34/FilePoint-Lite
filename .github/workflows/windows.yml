@@ -77,6 +77,9 @@ jobs:
           $settings = Join-Path $env:LOCALAPPDATA 'FilePoint.Windows'
           New-Item -Path $settings -ItemType Directory -Force | Out-Null
           Set-Content -LiteralPath (Join-Path $settings 'connection.bin') -Value 'upgrade-marker' -NoNewline
+          $startup = [Environment]::GetFolderPath('Startup')
+          New-Item -Path $startup -ItemType Directory -Force | Out-Null
+          Set-Content -LiteralPath (Join-Path $startup 'FilePoint Lite.lnk') -Value 'startup-marker' -NoNewline
       - name: Install app and driver with the single setup executable
         shell: pwsh
         env:
@@ -113,6 +116,8 @@ jobs:
           if ($env:INSTALLATION -eq 'upgrade') {
               $settings = Join-Path $env:LOCALAPPDATA 'FilePoint.Windows/connection.bin'
               if ((Get-Content -LiteralPath $settings -Raw) -ne 'upgrade-marker') { throw 'Setup did not preserve saved FilePoint credentials' }
+              $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'FilePoint Lite.lnk'
+              if ((Get-Content -LiteralPath $startup -Raw) -ne 'startup-marker') { throw 'Setup did not preserve the FilePoint startup shortcut' }
           }
           $gui = Start-Process -FilePath $program -WindowStyle Hidden -PassThru
           try {

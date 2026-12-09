@@ -115,6 +115,7 @@ internal static class Program
         RecycleShellTests.Run();
         TestScopedDevices(icons);
         TestOfficeLockFiles(icons);
+        TestConnectionRecovery(icons);
 
         if (args.Contains("--native"))
         {
@@ -174,6 +175,22 @@ internal static class Program
             "Hide Office temporary lock files while keeping the real document visible");
     }
 
+    private static void TestConnectionRecovery(FolderIcons icons)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var fixture = new Fixture { Offline = true };
+        using var api = new FilePointApi(new Uri("https://filepoint.example"), fixture);
+        api.UseToken("fixture.header.signature");
+        var drive = new FilePointDrive(api, icons, identity.User!);
+        const string source = @"\Drives\Test source";
+        Require(drive.FindFiles(source, out _, new MockDokanFileInfo()) == (NtStatus)0xC000023C,
+            "Explorer receives a network-unreachable status for an offline listing");
+        fixture.Offline = false;
+        Require(drive.FindFiles(source, out var files, new MockDokanFileInfo()) == DokanResult.Success &&
+            files.Any(file => file.FileName == "file.txt"),
+            "The same drive and sign-in can list files after connectivity returns");
+    }
+
     private static void TestNative(FilePointApi api, FolderIcons icons, Fixture fixture)
     {
         if (Environment.GetEnvironmentVariable("FILEPOINT_ARCH") is { } architecture)
@@ -189,6 +206,23 @@ internal static class Program
         try { CheckShellIcon(mount, "FilePoint.ico"); }
         finally { ExplorerIntegration.UnregisterDriveIcon(mount); }
         string source = Path.Combine(mount, "Drives", "Test source");
+        fixture.Offline = true;
+        try
+        {
+            try
+            {
+                Directory.GetFiles(source);
+                throw new InvalidOperationException("The offline listing should fail.");
+            }
+            catch (IOException error)
+            {
+                Require((error.HResult & 0xffff) == 1231, "Windows maps the outage to ERROR_NETWORK_UNREACHABLE");
+            }
+            Require(host.IsRunning, "The drive stays mounted while offline");
+        }
+        finally { fixture.Offline = false; }
+        Require(Directory.GetFiles(source).Any(path => Path.GetFileName(path) == "file.txt"),
+            "Explorer can list files on the same mount once connectivity returns");
         Require(Directory.Exists(Path.Combine(mount, "Drives")) && !Directory.Exists(Path.Combine(mount, "Test source")),
             "Physical storage sources are grouped under Drives");
         Require(Directory.Exists(Path.Combine(mount, "Drives", "Backup")) && !Directory.Exists(Path.Combine(mount, "Backup")),
@@ -317,6 +351,7 @@ internal static class Program
     {
         internal string HomeScope { get; init; } = "/";
         internal volatile bool DeviceAttached = true;
+        internal volatile bool Offline;
         internal bool RequireVerificationCode { get; init; } = true;
 
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -352,6 +387,7 @@ internal static class Program
                        {"name":"Locked USB","path":"Connected devices/Locked USB","source":"Home","status":"locked"},
                        {"name":"Invalid device","path":"Documents/Invalid device","source":"Home","status":"ready"}]}
                     """ : """{"devices":[]}"""),
+                "/api/resources" when Offline => throw new HttpRequestException("Simulated network outage."),
                 "/api/resources" when HomeScope == "/" &&
                     uri.Query == "?source=Home&path=%2FConnected%20devices%2FUSB%20Drive" =>
                     Text("""{"files":[{"name":"portable.txt","size":4096}]}"""),

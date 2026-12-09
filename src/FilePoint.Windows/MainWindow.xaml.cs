@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -10,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using DokanNet;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using Icon = System.Drawing.Icon;
 
@@ -35,6 +37,7 @@ internal partial class MainWindow : Window
     private bool busy;
     private bool exitRequested;
     private bool recoveryPending;
+    private bool retrySavedConnection;
 
     internal MainWindow()
     {
@@ -68,7 +71,9 @@ internal partial class MainWindow : Window
             StartUpdateChecks();
         };
         updateTimer.Tick += async (_, _) => await CheckForUpdate();
-        mountTimer.Tick += async (_, _) => await RestoreMissingDrive();
+        mountTimer.Tick += async (_, _) => await CheckDriveConnection();
+        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
         StateChanged += (_, _) =>
         {
             if (WindowState == WindowState.Minimized)
@@ -89,6 +94,8 @@ internal partial class MainWindow : Window
         {
             updateTimer.Stop();
             mountTimer.Stop();
+            NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             PasswordInput.Clear();
             RevealedPassword.Clear();
             TokenInput.Clear();
@@ -103,14 +110,13 @@ internal partial class MainWindow : Window
     {
         if (startInTray)
             StartUpdateChecks();
-        if (saved is not { } connection || !Uri.TryCreate(connection.Address, UriKind.Absolute, out var server))
+        if (saved is not { } connection)
             return;
 
         AddressBox.Text = connection.Address;
         UsernameBox.Text = connection.Username ?? "";
         RememberLogin.IsChecked = connection.HasPassword;
-        await ConnectToServer(server, apiTokenMode: !connection.HasPassword, connection.Username ?? "", "", "",
-            remember: true, usesSavedToken: false, openExplorer: false, reconnect: connection);
+        await ReconnectSaved(connection);
     }
 
     private void StartUpdateChecks()
@@ -252,6 +258,7 @@ internal partial class MainWindow : Window
         if (busy || drive is not null)
             return;
 
+        retrySavedConnection = false;
         SetPasswordVisibility(false);
         string input = AddressBox.Text.Trim();
         if (input.Length > 0 && !input.Contains("://", StringComparison.Ordinal))
@@ -307,6 +314,7 @@ internal partial class MainWindow : Window
         bool remember, bool usesSavedToken, bool openExplorer, SavedConnection? reconnect = null)
     {
         bool focusCode = false;
+        retrySavedConnection = false;
         SetBusy(true);
         ConnectButton.Content = "Connecting…";
         ShowStatus(null);
@@ -349,6 +357,9 @@ internal partial class MainWindow : Window
         catch (Exception error)
         {
             bool missingDriver = error is DllNotFoundException or TypeInitializationException;
+            retrySavedConnection = reconnect is not null && FilePointApi.IsConnectionFailure(error);
+            if (retrySavedConnection)
+                mountTimer.Start();
             ShowStatus(error switch
             {
                 HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } when signInMode == SignInMode.Verification =>
@@ -359,7 +370,8 @@ internal partial class MainWindow : Window
                     "FilePoint didn’t accept that username or password.",
                 HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } when usesSavedToken =>
                     "FilePoint didn’t accept the saved API token. Sign in again to open your drive.",
-                HttpRequestException { StatusCode: null } or OperationCanceledException =>
+                _ when retrySavedConnection => "Waiting for FilePoint to come online. It will reconnect automatically.",
+                _ when FilePointApi.IsConnectionFailure(error) =>
                     "FilePoint couldn’t reach the server. Check the address and your connection.",
                 DllNotFoundException or TypeInitializationException =>
                     "FilePoint needs its Windows driver. Run FilePoint Setup to install it.",
@@ -393,9 +405,35 @@ internal partial class MainWindow : Window
         ConnectedPanel.Visibility = Visibility.Visible;
     }
 
-    private async Task RestoreMissingDrive()
+    private Task ReconnectSaved(SavedConnection connection) =>
+        Uri.TryCreate(connection.Address, UriKind.Absolute, out var server)
+            ? ConnectToServer(server, apiTokenMode: !connection.HasPassword, connection.Username ?? "", "", "",
+                remember: true, usesSavedToken: false, openExplorer: false, reconnect: connection)
+            : Task.CompletedTask;
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs args) => QueueDriveCheck();
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs args)
     {
-        if (busy || exitRequested || showingUpdates || drive is not { } mounted || mounted.IsRunning)
+        if (args.Mode == PowerModes.Resume)
+            QueueDriveCheck();
+    }
+
+    private void QueueDriveCheck() => _ = Dispatcher.InvokeAsync(CheckDriveConnection);
+
+    private async Task CheckDriveConnection()
+    {
+        if (busy || exitRequested || showingUpdates)
+            return;
+        if (drive is not { } mounted)
+        {
+            if (retrySavedConnection && saved is { } connection)
+                await ReconnectSaved(connection);
+            else
+                mountTimer.Stop();
+            return;
+        }
+        if (mounted.IsRunning)
             return;
 
         SetBusy(true);

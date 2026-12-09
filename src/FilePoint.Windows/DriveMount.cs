@@ -16,7 +16,8 @@ internal sealed class DriveMount : IDisposable
     private bool disposed;
 
     internal string Path { get; }
-    internal bool IsRunning => instance.IsFileSystemRunning();
+    internal bool IsRunning => instance.IsFileSystemRunning() &&
+        Directory.GetLogicalDrives().Contains(Path, StringComparer.OrdinalIgnoreCase);
 
     internal DriveMount(FilePointDrive fileSystem, string? preferredPath = null)
     {
