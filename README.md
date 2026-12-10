@@ -24,7 +24,7 @@
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Server.png" width="40" height="40" alt=""> | **[FilePoint Server](https://github.com/JNathan34/FilePoint-Server)** | Hosts and manages files on the server. |
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Web.png" width="40" height="40" alt=""> | **[FilePoint Web](https://github.com/JNathan34/FilePoint-Server#filepoint-web)** | Browser-based file management. |
 | <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Lite.png" width="40" height="40" alt=""> | **[FilePoint Lite](https://github.com/JNathan34/FilePoint-Lite)** | Lightweight Windows File Explorer integration. |
-| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Desktop.png" width="40" height="40" alt=""> | **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-App)** | Full standalone File Explorer replacement. |
+| <img src="https://raw.githubusercontent.com/JNathan34/FilePoint-Server/main/foldericons/assets/branding/FilePoint-Desktop.png" width="40" height="40" alt=""> | **[FilePoint Desktop](https://github.com/JNathan34/FilePoint-Desktop)** | Full standalone File Explorer replacement. |
 
 ## Faster folder browsing
 
@@ -49,30 +49,13 @@ background. Refresh explicitly reloads the metadata.
 
 ## A closer look
 
-### FilePoint drive in Windows File Explorer
+### FilePoint under This PC
 
-[![FilePoint (F:) in Windows File Explorer showing server drives, folders, Connected devices, and the Recycle Bin](docs/screenshots/explorer-drive-root.png)](docs/screenshots/explorer-drive-root.png)
+[![The mounted FilePoint drive beside local drives in Windows File Explorer](docs/screenshots/filepoint-lite-drives.webp)](docs/screenshots/filepoint-lite-drives.webp)
 
-### Documents › College › ICT LEVEL 3
+### Custom folder icons
 
-[![ICT LEVEL 3 in Windows File Explorer showing the course folders with custom icons](docs/screenshots/explorer-ict-level-3.png)](docs/screenshots/explorer-ict-level-3.png)
-
-### Sign-in and tray controls
-
-<table>
-  <tr>
-    <td width="58%" valign="top">
-      <strong>Sign in to your server</strong><br>
-      Your URL, username, and password are all you need to get started.<br><br>
-      <img src="docs/screenshots/sign-in.png" alt="FilePoint sign-in showing server URL, username, and a Show password button" width="370">
-    </td>
-    <td width="42%" valign="top">
-      <strong>Manage FilePoint from the tray</strong><br>
-      See your connection and drive letter, open Explorer, or check for updates.<br><br>
-      <img src="docs/screenshots/tray-menu.png" alt="FilePoint system tray menu showing a connection on drive F and shortcuts for Explorer and updates" width="268">
-    </td>
-  </tr>
-</table>
+[![Course folders in Windows File Explorer with custom icons from FilePoint](docs/screenshots/filepoint-lite-folders.webp)](docs/screenshots/filepoint-lite-folders.webp)
 
 ## In File Explorer
 
