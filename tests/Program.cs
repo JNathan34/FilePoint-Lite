@@ -19,6 +19,23 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args is ["--check-icons", var directory])
+        {
+            var folders = Directory.GetDirectories(directory);
+            foreach (string folder in folders)
+            {
+                string ini = Path.Combine(folder, "desktop.ini");
+                var initial = File.ReadAllText(ini);
+                string icon = File.ReadLines(ini).Single(line => line.StartsWith("IconResource=", StringComparison.Ordinal))
+                    ["IconResource=".Length..].Split(',')[0];
+                CheckShellIcon(folder, icon);
+                _ = Directory.GetFileSystemEntries(folder);
+                Require(File.ReadAllText(ini) == initial, "Unstable folder metadata");
+                CheckShellIcon(folder, icon);
+            }
+            Console.WriteLine($"Passed Shell icon lookup before and after enumeration for {folders.Length} folders.");
+            return;
+        }
         if (args.Contains("--metadata-live"))
         {
             MetadataTests.RunLive();
@@ -187,10 +204,24 @@ internal static class Program
         const string source = @"\Drives\Test source";
         Require(drive.FindFiles(source, out _, new MockDokanFileInfo()) == (NtStatus)0xC000023C,
             "Explorer receives a network-unreachable status for an offline listing");
+        Require(drive.Connection == DriveConnection.Offline, "A running mount can be offline");
         fixture.Offline = false;
+        drive.CheckConnection();
         Require(drive.FindFiles(source, out var files, new MockDokanFileInfo()) == DokanResult.Success &&
             files.Any(file => file.FileName == "file.txt"),
             "The same drive and sign-in can list files after connectivity returns");
+        fixture.Unreachable = true;
+        drive.CheckConnection();
+        int calls = fixture.Requests;
+        Require(drive.FindFiles(source + @"\Plain folder", out _, new MockDokanFileInfo()) == (NtStatus)0xC000023C &&
+            fixture.Requests == calls, "An uncached folder fails promptly without inventing empty contents");
+        fixture.Unreachable = false;
+        fixture.Rejected = true;
+        drive.CheckConnection();
+        Require(drive.Connection == DriveConnection.SignInRequired &&
+            drive.FindFiles(source, out _, new MockDokanFileInfo()) == DokanResult.AccessDenied,
+            "A rejected sign-in must not return offline listings");
+        Console.WriteLine("Passed offline detection, prompt uncached errors and sign-in rejection.");
     }
 
     private static void TestNative(FilePointApi api, FolderIcons icons, Fixture fixture)
@@ -199,7 +230,8 @@ internal static class Program
             Require(RuntimeInformation.ProcessArchitecture.ToString().Equals(architecture, StringComparison.OrdinalIgnoreCase),
                 "Native filesystem tests must run on the target architecture");
         using var identity = WindowsIdentity.GetCurrent();
-        using var host = new DriveMount(new FilePointDrive(api, icons, identity.User!));
+        var fs = new FilePointDrive(api, icons, identity.User!);
+        using var host = new DriveMount(fs);
         string mount = host.Path;
         var disk = new DriveInfo(mount);
         Require(disk.TotalSize == 20_000_000_000 && disk.AvailableFreeSpace == 7_000_000_000,
@@ -222,7 +254,7 @@ internal static class Program
             }
             Require(host.IsRunning, "The drive stays mounted while offline");
         }
-        finally { fixture.Offline = false; }
+        finally { fixture.Offline = false; fs.CheckConnection(); }
         Require(Directory.GetFiles(source).Any(path => Path.GetFileName(path) == "file.txt"),
             "Explorer can list files on the same mount once connectivity returns");
         Require(Directory.Exists(Path.Combine(mount, "Drives")) && !Directory.Exists(Path.Combine(mount, "Test source")),
@@ -255,10 +287,33 @@ internal static class Program
         Require(File.ReadAllText(ini).Contains(FolderIcons.FileName(choice)), "Synthetic desktop.ini contents");
         Require(File.ReadAllBytes(Path.Combine(folder, FolderIcons.FileName(choice))).Length > 100, "Synthetic ICO contents");
         CheckShellIcon(folder, FolderIcons.FileName(choice));
+        string original = File.ReadAllText(ini);
+        var children = Directory.GetFiles(folder);
+        Require(children.Length == 2 && children.Contains(Path.Combine(folder, "desktop (server 2).ini")) &&
+            File.ReadAllText(Path.Combine(folder, "desktop (server 2).ini")) == "0123456789AB",
+            "Keep the original server ini accessible even if the first alias is taken");
+        Require(File.ReadAllText(ini) == original, "Enumerating a child must not replace its generated desktop.ini");
+        CheckShellIcon(folder, FolderIcons.FileName(choice));
         CheckShellIcon(Path.Combine(source, "Plain folder"), FolderIcons.FileName(new IconChoice("folder", null)));
         CheckShellIcon(Path.Combine(folder, "Nested folder"), FolderIcons.FileName(new IconChoice("person", null)));
         var icoChoice = api.GetIcons("Test source", "/").Icons!["ICO folder"];
         CheckShellIcon(Path.Combine(source, "ICO folder"), FolderIcons.FileName(icoChoice));
+        string remoteIcon = Path.Combine(source, "ICO folder", FolderIcons.FileName(icoChoice));
+        byte[] artwork = File.ReadAllBytes(remoteIcon);
+        int transitions = 0;
+        fs.ConnectionChanged += () => Interlocked.Increment(ref transitions);
+        fixture.Unreachable = true;
+        fs.CheckConnection();
+        fs.CheckConnection();
+        Require(transitions == 1 && fs.Connection == DriveConnection.Offline && host.IsRunning,
+            "Notify only once per outage while keeping the mount");
+        Require(Directory.GetDirectories(source).Length == 3 && File.ReadAllText(ini) == original &&
+            File.ReadAllBytes(remoteIcon).SequenceEqual(artwork), "Cached folder listings and artwork survive an outage");
+        CheckShellIcon(folder, FolderIcons.FileName(choice));
+        fixture.Unreachable = false;
+        fs.CheckConnection();
+        Require(transitions == 2 && fs.Connection == DriveConnection.Connected &&
+            Directory.GetDirectories(source).Length == 3, "Recovery refreshes the same mount");
         bool blocked = false;
         try { File.WriteAllText(Path.Combine(source, "blocked.txt"), "blocked"); }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException) { blocked = true; }
@@ -374,10 +429,15 @@ internal static class Program
         internal string HomeScope { get; init; } = "/";
         internal volatile bool DeviceAttached = true;
         internal volatile bool Offline;
+        internal volatile bool Unreachable, Rejected;
+        internal int Requests;
         internal bool RequireVerificationCode { get; init; } = true;
 
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref Requests);
+            if (Rejected) return new(HttpStatusCode.Unauthorized);
+            if (Unreachable) throw new HttpRequestException("Simulated Wi-Fi loss.");
             var uri = request.RequestUri!;
             if (uri.AbsolutePath == "/api/auth/login")
             {
@@ -419,7 +479,7 @@ internal static class Program
                     {"folders":[{"name":"My folder"},{"name":"ICO folder"},{"name":"Plain folder"}],"files":[{"name":"file.txt","size":4096},{"name":"~$file.txt","size":128}]}
                     """),
                 "/api/resources" when uri.Query == "?source=Test%20source&path=%2FMy%20folder" =>
-                    Text("""{"folders":[{"name":"Nested folder"}]}"""),
+                    Text("""{"folders":[{"name":"Nested folder"}],"files":[{"name":"desktop.ini","size":4096},{"name":"desktop (server).ini","size":4096}]}"""),
                 "/api/resources" when uri.Query == "?source=Scoped%20source&path=%2F" =>
                     Text("""{"folders":[{"name":"Scoped child"}]}"""),
                 "/api/resources" => Text("{}"),
@@ -464,6 +524,7 @@ internal static class Program
         private static HttpResponseMessage Download(HttpRequestMessage request)
         {
             Require(request.RequestUri!.Query is "?source=Test%20source&file=%2Ffile.txt" or
+                "?source=Test%20source&file=%2FMy%20folder%2Fdesktop.ini" or
                 "?source=Home&file=%2FConnected%20devices%2FUSB%20Drive%2Fportable.txt", "Download path encoding");
             if (request.Method == HttpMethod.Head)
                 return new HttpResponseMessage(HttpStatusCode.OK)

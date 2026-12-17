@@ -120,7 +120,7 @@
                         <Border Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource DividerBrush}"
                                 BorderThickness="1" CornerRadius="8" Padding="14,12">
                             <DockPanel>
-                                <Ellipse Width="7" Height="7" Fill="#71C79D" Margin="0,0,12,0" VerticalAlignment="Center" />
+                                <Ellipse x:Name="ConnectionDot" Width="7" Height="7" Fill="#71C79D" Margin="0,0,12,0" VerticalAlignment="Center" />
                                 <StackPanel>
                                     <TextBlock x:Name="AccountName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="ServerName" Foreground="{StaticResource MutedBrush}" FontSize="12"

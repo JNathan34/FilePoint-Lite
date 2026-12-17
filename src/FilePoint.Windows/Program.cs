@@ -42,7 +42,7 @@ internal static class Program
 }
 
 internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account account, FilePointDrive fileSystem,
-    Func<FilePointDrive> createFileSystem, bool hasRecycleBin, string? sessionToken) : IDisposable
+    bool hasRecycleBin, string? sessionToken) : IDisposable
 {
     private DriveMount? mount = host;
     private string preferredPath = host.Path;
@@ -60,7 +60,13 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
 
     internal void RememberPassword(SavedConnection connection) => api.RememberPassword(connection);
     internal void ForgetPassword() => api.ForgetPassword();
-    internal void RenewSessionIfNeeded() => api.RenewSessionIfNeeded();
+    internal DriveConnection Connection => fileSystem.Connection;
+    internal event Action ConnectionChanged
+    {
+        add => fileSystem.ConnectionChanged += value;
+        remove => fileSystem.ConnectionChanged -= value;
+    }
+    internal void CheckConnection() => fileSystem.CheckConnection();
 
     internal RecycledItem[] ListRecycledItems() => api.ListRecycledItems();
 
@@ -97,12 +103,11 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
             var sources = api.GetWritableSources();
             bool hasRecycleBin = api.SupportsRecycleBin();
             var icons = new FolderIcons();
-            FilePointDrive CreateFileSystem() => new(api, icons, user, sources, uploadFailed,
+            var fileSystem = new FilePointDrive(api, icons, user, sources, uploadFailed,
                 hasRecycleBin && account.CanDelete, recycleFailed, hasRecycleBin);
-            var fileSystem = CreateFileSystem();
             host = new DriveMount(fileSystem);
             ExplorerIntegration.Register(host.Path);
-            return new MountedDrive(host, api, account, fileSystem, CreateFileSystem, hasRecycleBin, sessionToken);
+            return new MountedDrive(host, api, account, fileSystem, hasRecycleBin, sessionToken);
         }
         catch
         {
@@ -123,15 +128,13 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
         try { ExplorerIntegration.Unregister(); }
         finally { previous?.Dispose(); }
 
-        var restoredFileSystem = createFileSystem();
-        var restored = new DriveMount(restoredFileSystem, preferredPath);
+        var restored = new DriveMount(fileSystem, preferredPath);
         try { ExplorerIntegration.Register(restored.Path); }
         catch
         {
             restored.Dispose();
             throw;
         }
-        fileSystem = restoredFileSystem;
         preferredPath = restored.Path;
         mount = restored;
     }

@@ -36,6 +36,16 @@ On a folder's first visit, Lite reads icon and hidden-item metadata alongside th
 listing. Later visits reuse that metadata while checking for changes in the
 background. Refresh explicitly reloads the metadata.
 
+Explorer uses FilePoint’s icon settings in every tab. If a folder already contains a
+`desktop.ini`, Lite shows that file as a hidden `desktop (server).ini` in the mounted
+drive, adding a number if necessary. The original name and contents stay on the server.
+
+If the server becomes unreachable, Lite shows **Offline** and retries automatically.
+Recently viewed folders and cached artwork can remain visible in this session. The
+listing may be out of date. Opening files, saving changes and visiting new folders
+require a connection. When the connection returns, Lite refreshes the drive. If a
+save fails, check **Open Unsaved Uploads** in the tray menu for a local copy.
+
 ## Install FilePoint Lite
 
 | Your PC | Download |

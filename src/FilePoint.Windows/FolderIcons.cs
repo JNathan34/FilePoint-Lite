@@ -44,7 +44,7 @@ internal sealed class FolderIcons
         [.. Encoding.Unicode.GetPreamble(),
          .. Encoding.Unicode.GetBytes($"[.ShellClassInfo]\r\nIconResource={FileName(choice)},0\r\nIconFile={FileName(choice)}\r\nIconIndex=0\r\n")];
 
-    internal byte[] Load(IconChoice choice, FilePointApi api)
+    internal byte[] Load(IconChoice choice, FilePointApi api, bool offline = false)
     {
         // The normal blue folder is part of FilePoint itself.  Do not make a
         // disk-cache or HTTP-icon request for every ordinary Explorer folder.
@@ -66,7 +66,7 @@ internal sealed class FolderIcons
         var now = DateTimeOffset.UtcNow;
         string key = api.IconCacheScope + "\n" + url;
         var cached = remote.AddOrUpdate(key, _ => NewIcon(), (_, previous) =>
-            previous.Expires > now ? previous : NewIcon());
+            offline || previous.Expires > now ? previous : NewIcon());
         try { return cached.Bytes.Value; }
         catch
         {
@@ -76,7 +76,8 @@ internal sealed class FolderIcons
 
         bool Versioned() => url.Contains("?v=", StringComparison.Ordinal) || url.Contains("&v=", StringComparison.Ordinal);
         CachedIcon NewIcon() => new(now.AddMinutes(Versioned() ? 60 : 1),
-            new Lazy<byte[]>(() => disk.Load(key, Versioned(), () => LoadRemote(url, api))));
+            new Lazy<byte[]>(() => disk.Load(key, offline || Versioned(), () => offline
+                ? throw new FileNotFoundException("This icon is not cached.") : LoadRemote(url, api))));
     }
 
     private byte[] LoadRemote(string url, FilePointApi api)

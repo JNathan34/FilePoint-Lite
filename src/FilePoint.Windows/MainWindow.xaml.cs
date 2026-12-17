@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
@@ -37,7 +38,8 @@ internal partial class MainWindow : Window
     private bool busy;
     private bool exitRequested;
     private bool checkingSession;
-    private bool recoveryPending;
+    private Action? notificationAction;
+    private DriveConnection? displayedConnection;
     private bool retrySavedConnection;
 
     internal MainWindow()
@@ -54,16 +56,10 @@ internal partial class MainWindow : Window
         trayMenu = new TrayMenu(appIcon, ShowWindow, OpenDrive, ShowRecycleBin, QueueUpdates, () => { exitRequested = true; Close(); },
             () => OpenExternal(WritableFile.RecoveryPath));
         trayMenu.Opening += (_, _) => trayMenu.RefreshState(drive?.Path, busy, availableUpdate?.Version,
-            Directory.Exists(WritableFile.RecoveryPath), drive?.HasRecycleBin == true);
+            HasRecoveryFiles(), drive?.HasRecycleBin == true, drive?.Connection, retrySavedConnection);
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += (_, _) => Dispatcher.Invoke(ShowWindow);
-        tray.BalloonTipClicked += (_, _) => Dispatcher.Invoke(() =>
-        {
-            if (recoveryPending)
-                OpenExternal(WritableFile.RecoveryPath);
-            else
-                QueueUpdates();
-        });
+        tray.BalloonTipClicked += (_, _) => Dispatcher.Invoke(() => notificationAction?.Invoke());
         tray.Visible = true;
 
         Loaded += (_, _) =>
@@ -73,6 +69,7 @@ internal partial class MainWindow : Window
         };
         updateTimer.Tick += async (_, _) => await CheckForUpdate();
         mountTimer.Tick += async (_, _) => await CheckDriveConnection();
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAddressChanged;
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         StateChanged += (_, _) =>
@@ -95,6 +92,7 @@ internal partial class MainWindow : Window
         {
             updateTimer.Stop();
             mountTimer.Stop();
+            NetworkChange.NetworkAvailabilityChanged -= OnNetworkAddressChanged;
             NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             PasswordInput.Clear();
@@ -328,6 +326,7 @@ internal partial class MainWindow : Window
             PasswordInput.Clear();
             TokenInput.Clear();
             CodeBox.Clear();
+            drive.ConnectionChanged += OnConnectionChanged;
             ShowConnected(server.Host);
             mountTimer.Start();
             try
@@ -362,7 +361,13 @@ internal partial class MainWindow : Window
             bool missingDriver = error is DllNotFoundException or TypeInitializationException;
             retrySavedConnection = reconnect is not null && FilePointApi.IsConnectionFailure(error);
             if (retrySavedConnection)
+            {
                 mountTimer.Start();
+                if (tray.Text != OfflineTitle)
+                    NotifyOffline();
+            }
+            else
+                tray.Text = "FilePoint Lite";
             ShowStatus(error switch
             {
                 HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } when signInMode == SignInMode.Verification =>
@@ -373,7 +378,7 @@ internal partial class MainWindow : Window
                     "FilePoint didn’t accept that username or password.",
                 HttpRequestException { StatusCode: HttpStatusCode.Unauthorized } when usesSavedToken =>
                     "FilePoint didn’t accept the saved API token. Sign in again to open your drive.",
-                _ when retrySavedConnection => "Waiting for FilePoint to come online. It will reconnect automatically.",
+                _ when retrySavedConnection => OfflineMessage,
                 _ when FilePointApi.IsConnectionFailure(error) =>
                     "FilePoint couldn’t reach the server. Check the address and your connection.",
                 DllNotFoundException or TypeInitializationException =>
@@ -401,11 +406,55 @@ internal partial class MainWindow : Window
     {
         AccountName.Text = drive!.Username;
         ServerName.Text = host;
-        Heading.Text = "Connected";
-        Introduction.Text = "Your FilePoint drive is ready.";
-        BrowseButton.IsEnabled = true;
+        UpdateConnectionStatus();
         SignInPanel.Visibility = Visibility.Collapsed;
         ConnectedPanel.Visibility = Visibility.Visible;
+    }
+
+    private const string OfflineTitle = "FilePoint Lite is offline";
+    private const string OfflineMessage = "Can’t reach FilePoint. Check your Wi-Fi or network connection. We’ll retry automatically.";
+
+    private void NotifyOffline()
+    {
+        tray.Text = OfflineTitle;
+        notificationAction = ShowWindow;
+        tray.ShowBalloonTip(8000, OfflineTitle, OfflineMessage, Forms.ToolTipIcon.Warning);
+    }
+
+    private void OnConnectionChanged() => _ = Dispatcher.InvokeAsync(UpdateConnectionStatus);
+
+    private void UpdateConnectionStatus()
+    {
+        if (exitRequested || drive is not { } mounted) return;
+        var state = mounted.Connection;
+        bool changed = displayedConnection != state;
+        displayedConnection = state;
+        bool connected = state == DriveConnection.Connected;
+        ConnectionDot.Fill = connected ? Brushes.MediumSeaGreen : Brushes.Orange;
+        BrowseButton.IsEnabled = connected && mounted.Path is not null;
+        if (state == DriveConnection.Offline)
+        {
+            Heading.Text = "Offline";
+            Introduction.Text = OfflineMessage + " Recent folders may still be visible. Opening or saving files needs a connection.";
+            if (changed) NotifyOffline();
+        }
+        else if (state == DriveConnection.SignInRequired)
+        {
+            Heading.Text = "Sign in again";
+            Introduction.Text = "Your sign-in has expired. Disconnect, then sign in again to open your drive.";
+            tray.Text = "FilePoint Lite · Sign in again";
+            if (changed)
+            {
+                notificationAction = ShowWindow;
+                tray.ShowBalloonTip(8000, tray.Text, Introduction.Text, Forms.ToolTipIcon.Warning);
+            }
+        }
+        else
+        {
+            tray.Text = "FilePoint Lite";
+            Heading.Text = "Connected";
+            Introduction.Text = "Your FilePoint drive is ready.";
+        }
     }
 
     private Task ReconnectSaved(SavedConnection connection) =>
@@ -422,11 +471,11 @@ internal partial class MainWindow : Window
             QueueDriveCheck();
     }
 
-    private void QueueDriveCheck() => _ = Dispatcher.InvokeAsync(CheckDriveConnection);
+    private void QueueDriveCheck() => _ = Dispatcher.InvokeAsync(() => CheckDriveConnection(probe: true));
 
-    private async Task CheckDriveConnection()
+    private async Task CheckDriveConnection(bool probe = false)
     {
-        if (busy || exitRequested || showingUpdates)
+        if (busy || checkingSession || exitRequested || showingUpdates)
             return;
         if (drive is not { } mounted)
         {
@@ -438,10 +487,10 @@ internal partial class MainWindow : Window
         }
         if (mounted.IsRunning)
         {
-            if (!checkingSession && mounted.SessionRenewalDue)
+            if (probe || mounted.Connection == DriveConnection.Offline || mounted.SessionRenewalDue)
             {
                 checkingSession = true;
-                try { await Task.Run(mounted.RenewSessionIfNeeded); }
+                try { await Task.Run(mounted.CheckConnection); }
                 finally { checkingSession = false; }
             }
             return;
@@ -453,6 +502,7 @@ internal partial class MainWindow : Window
         try
         {
             await Task.Run(mounted.RestoreMount);
+            await Task.Run(mounted.CheckConnection);
             ShowConnected(ServerName.Text);
         }
         catch (Exception)
@@ -475,6 +525,7 @@ internal partial class MainWindow : Window
         ShowStatus(null);
         try
         {
+            mounted.ConnectionChanged -= OnConnectionChanged;
             await Task.Run(mounted.Dispose);
         }
         catch (Exception)
@@ -484,6 +535,8 @@ internal partial class MainWindow : Window
         finally
         {
             drive = null;
+            displayedConnection = null;
+            tray.Text = "FilePoint Lite";
             ConnectedPanel.Visibility = Visibility.Collapsed;
             SignInPanel.Visibility = Visibility.Visible;
             DisconnectButton.Content = "Disconnect";
@@ -541,11 +594,17 @@ internal partial class MainWindow : Window
         }
     }
 
+    private static bool HasRecoveryFiles()
+    {
+        try { return Directory.EnumerateFiles(WritableFile.RecoveryPath, "*", SearchOption.AllDirectories).Any(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private void ReportUploadFailure(string path) => Dispatcher.BeginInvoke(() =>
     {
         if (exitRequested)
             return;
-        recoveryPending = true;
+        notificationAction = () => OpenExternal(WritableFile.RecoveryPath);
         const string message = "FilePoint kept a local copy. Open Unsaved Uploads from the tray menu.";
         ShowStatus($"Couldn’t save {Path.GetFileName(path)} to the server. {message}");
         tray.ShowBalloonTip(8000, "FilePoint save failed", message, Forms.ToolTipIcon.Warning);
@@ -557,6 +616,7 @@ internal partial class MainWindow : Window
             return;
         string message = $"FilePoint couldn’t confirm that {name} moved to the Recycle Bin. Refresh Explorer and check FilePoint’s Recycle Bin.";
         ShowStatus(message);
+        notificationAction = ShowWindow;
         tray.ShowBalloonTip(8000, "FilePoint delete failed", message, Forms.ToolTipIcon.Warning);
     });
 
@@ -575,7 +635,7 @@ internal partial class MainWindow : Window
             if (tray.Visible && update is not null && update.Version != notifiedVersion)
             {
                 notifiedVersion = update.Version;
-                recoveryPending = false;
+                notificationAction = QueueUpdates;
                 tray.ShowBalloonTip(5000, "FilePoint Lite update", $"Version {update.Version} is available.", Forms.ToolTipIcon.Info);
             }
         }

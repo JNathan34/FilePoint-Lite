@@ -134,9 +134,20 @@ internal static class PerformanceTests
             drive.RefreshListings();
             try { using var input = File.OpenRead(file); throw new InvalidOperationException("Expected length failure"); }
             catch (IOException) { }
+            drive.CheckConnection();
             using (var input = File.OpenRead(file))
                 Require(input.Length == server.FileLength, "Retry failed length requests");
             Console.WriteLine("Waiting for directory metadata expiry to verify background refresh...");
+            Thread.Sleep(16_000);
+            server.Unreachable = true;
+            Require(Directory.GetDirectories(Path.GetDirectoryName(file)!).Contains(child) &&
+                drive.Connection == DriveConnection.Offline, "Retain an expired directory snapshot during an outage");
+            Require(File.ReadAllText(Path.Combine(child, "desktop.ini")).Contains(FolderIcons.FileName(childChoice)),
+                "A new Explorer tab can still resolve icon metadata after expiry");
+            server.Unreachable = false;
+            drive.CheckConnection();
+            Require(Directory.GetDirectories(Path.GetDirectoryName(file)!).Contains(child), "Refresh after recovery");
+            Console.WriteLine("Passed expired listing and offline tab icon recovery.");
             Thread.Sleep(16_000);
             using var changed = new ManualResetEventSlim();
             drive.MetadataChanged += _ => changed.Set();
@@ -155,6 +166,15 @@ internal static class PerformanceTests
                 FolderIcons.FileName(new IconChoice(null, "/__foldericons/icon?id=child&v=3"))),
                 "Changed background metadata replaces old icon choices");
             Console.WriteLine("Blocked background icon check: listing stayed available; new icon version applied after release");
+            string newIcon = Path.Combine(child, FolderIcons.FileName(childChoice with { Url = "/__foldericons/icon?id=child&v=3" }));
+            server.Unreachable = true;
+            drive.CheckConnection();
+            Require(File.ReadAllBytes(newIcon).SequenceEqual(icons.Load(new IconChoice("folder", null), api)),
+                "An uncached image has a local blue icon while offline");
+            server.Unreachable = false;
+            drive.CheckConnection();
+            Require(File.ReadAllBytes(newIcon).SequenceEqual(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", "FilePoint.ico"))),
+                "A temporary fallback must not replace remote artwork in the cache");
         }
     }
 
@@ -209,11 +229,12 @@ internal static class PerformanceTests
         internal int Heads, Reads, Icons, Listings, Manifests;
         internal int FileLength = Length;
         internal bool FailIcon, FailHead;
-        internal volatile bool BlockManifest;
+        internal volatile bool BlockManifest, Unreachable;
         internal int IconVersion = 1;
         internal readonly ManualResetEventSlim ManifestStarted = new(), ManifestReleased = new();
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken token)
         {
+            if (Unreachable) throw new HttpRequestException("Simulated network failure.");
             Thread.Sleep(10);
             string path = request.RequestUri!.AbsolutePath;
             if (path == "/api/users") return Json("""{"username":"test","scopes":[{"name":"Documents","scope":"/"}]}""");

@@ -9,10 +9,13 @@ using System.Net.Http;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using DokanNet;
 
 namespace FilePoint.Windows;
+
+internal enum DriveConnection { Connected, Offline, SignInRequired }
 
 internal sealed class FilePointDrive : IDokanOperations
 {
@@ -37,6 +40,9 @@ internal sealed class FilePointDrive : IDokanOperations
     private readonly ConcurrentDictionary<string, CachedManifest> manifests = new(StringComparer.Ordinal);
     private readonly System.Threading.SemaphoreSlim metadataRefresh = new(1);
     internal event Action<string>? MetadataChanged;
+    private int connection;
+    internal DriveConnection Connection => (DriveConnection)Volatile.Read(ref connection);
+    internal event Action? ConnectionChanged;
     private readonly object spaceLock = new();
     private DateTimeOffset spaceExpires;
     private DiskSpace? diskSpace;
@@ -92,7 +98,55 @@ internal sealed class FilePointDrive : IDokanOperations
         sddl = $"O:{user}G:{user}D:P(A;;FA;;;SY)(A;;{(CanWrite ? "FA" : "FRFX")};;;{user})";
     }
 
-    private static NtStatus Status(Exception exception) => exception switch
+    private void SetConnection(DriveConnection state)
+    {
+        if (Interlocked.Exchange(ref connection, (int)state) == (int)state)
+            return;
+
+        if (state != DriveConnection.Offline)
+        {
+            // A successful probe must revalidate stale listings, including in
+            // open tabs. Never continue browsing a rejected session's cache.
+            var paths = directories.Keys;
+            RefreshListings();
+            lock (spaceLock)
+            {
+                spaceExpires = default;
+                if (state == DriveConnection.SignInRequired) diskSpace = null;
+            }
+            MetadataChanged?.Invoke(@"\");
+            foreach (var path in paths.Where(path => path != @"\").Take(64))
+                MetadataChanged?.Invoke(path);
+        }
+        ConnectionChanged?.Invoke();
+    }
+
+    internal void CheckConnection()
+    {
+        try
+        {
+            api.GetAccount();
+            SetConnection(DriveConnection.Connected);
+        }
+        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+        {
+            SetConnection(DriveConnection.SignInRequired);
+        }
+        catch (ObjectDisposedException) { /* Disconnected while the probe was running. */ }
+        catch (Exception error) when (IsIconLookupFailure(error) || error is InvalidDataException)
+        {
+            SetConnection(DriveConnection.Offline);
+        }
+    }
+
+    private NtStatus Status(Exception exception)
+    {
+        if (FilePointApi.IsConnectionFailure(exception))
+            SetConnection(DriveConnection.Offline);
+        return MapStatus(exception);
+    }
+
+    private static NtStatus MapStatus(Exception exception) => exception switch
     {
         OperationCanceledException => NtStatus.IoTimeout,
         _ when FilePointApi.IsConnectionFailure(exception) => (NtStatus)0xC000023C, // STATUS_NETWORK_UNREACHABLE
@@ -122,6 +176,10 @@ internal sealed class FilePointDrive : IDokanOperations
             // session.
             const uint writeOrDelete = 0x500D0116;
             bool write = mode != FileMode.Open || ((uint)access & writeOrDelete) != 0 || options.HasFlag(FileOptions.DeleteOnClose);
+            if (Connection == DriveConnection.SignInRequired)
+                return DokanResult.AccessDenied;
+            if (write && Connection == DriveConnection.Offline)
+                return (NtStatus)0xC000023C;
             if (write && !CanWrite)
                 return ReadOnly;
             Node item;
@@ -177,7 +235,7 @@ internal sealed class FilePointDrive : IDokanOperations
             return ReadOnly;
         bool directory = info.IsDirectory || attributes.HasFlag(FileAttributes.Directory);
         var item = new Node(leaf, parent.Source, parent.Path.TrimEnd('/') + "/" + leaf, ChildPath(parent, leaf),
-            directory, 0, DateTimeOffset.UtcNow, false, null, IconScope: parent.IconScope);
+            directory, 0, DateTimeOffset.UtcNow, false, directory ? new IconChoice("folder", null) : null, IconScope: parent.IconScope);
         if (!directory)
             return OpenWritable(item, false, true, info);
         if (options.HasFlag(FileOptions.DeleteOnClose))
@@ -442,7 +500,7 @@ internal sealed class FilePointDrive : IDokanOperations
         available = total = free = 0;
         lock (spaceLock)
         {
-            if (spaceExpires <= DateTimeOffset.UtcNow)
+            if (Connection == DriveConnection.Connected && spaceExpires <= DateTimeOffset.UtcNow)
             {
                 try { diskSpace = api.GetDiskSpace(); }
                 catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
@@ -452,6 +510,7 @@ internal sealed class FilePointDrive : IDokanOperations
                 catch (Exception error) when (IsIconLookupFailure(error) || error is OverflowException or InvalidDataException)
                 {
                     // Keep the last known reading through brief server or network outages.
+                    if (FilePointApi.IsConnectionFailure(error)) SetConnection(DriveConnection.Offline);
                 }
                 spaceExpires = DateTimeOffset.UtcNow.AddSeconds(diskSpace is null ? 5 : 30);
             }
@@ -540,7 +599,8 @@ internal sealed class FilePointDrive : IDokanOperations
                     return DokanResult.AccessDenied;
                 var parent = Resolve(target[..targetSeparator]);
                 string leaf = target[(targetSeparator + 1)..];
-                if (!parent.Directory || !ValidName(leaf) || !IsWritable(parent))
+                if (!parent.Directory || !ValidName(leaf) || !IsWritable(parent) ||
+                    NameComparer.Equals(leaf, "desktop.ini") || leaf.StartsWith(".filepoint-", StringComparison.OrdinalIgnoreCase))
                     return DokanResult.AccessDenied;
                 if (node.Source != parent.Source && !CanRecycle(node))
                     return DokanResult.AccessDenied;
@@ -668,6 +728,9 @@ internal sealed class FilePointDrive : IDokanOperations
     private Node Resolve(string path)
     {
         var folder = root;
+        string leaf = Path.GetFileName(path);
+        bool artwork = NameComparer.Equals(leaf, "desktop.ini") ||
+            leaf.StartsWith(".filepoint-icon-", StringComparison.OrdinalIgnoreCase);
         foreach (string part in path.Split('\\', StringSplitOptions.RemoveEmptyEntries))
         {
             if (!folder.Directory)
@@ -675,7 +738,7 @@ internal sealed class FilePointDrive : IDokanOperations
             // Shell reads desktop.ini and its ICO for every visible child. These
             // belong to the folder itself, and must not enumerate its contents.
             var found = FolderIconFile(folder, part) ??
-                Children(folder).FirstOrDefault(child => NameComparer.Equals(child.Name, part));
+                Children(folder, artwork).FirstOrDefault(child => NameComparer.Equals(child.Name, part));
             if (found is null)
                 throw new FileNotFoundException();
             folder = found;
@@ -687,6 +750,8 @@ internal sealed class FilePointDrive : IDokanOperations
     {
         if (item.Directory || item.Data is not null)
             return item;
+        if (Connection == DriveConnection.Offline && item.ExactLength?.IsValueCreated != true)
+            throw new HttpRequestException("This file needs a connection to FilePoint.");
         try { return item with { Length = item.ExactLength?.Value ?? api.GetFileLength(item.Source, item.Path) }; }
         catch
         {
@@ -696,14 +761,24 @@ internal sealed class FilePointDrive : IDokanOperations
         }
     }
 
-    private Node[] Children(Node folder)
+    private Node[] Children(Node folder, bool artwork = false)
     {
+        if (Connection == DriveConnection.SignInRequired)
+            throw new UnauthorizedAccessException();
+        if (Connection == DriveConnection.Offline)
+        {
+            if (directories.TryGetValue(folder.WindowsPath, out var cached))
+                return cached.Children.Value;
+            throw new HttpRequestException("This folder needs a connection to FilePoint.");
+        }
         var now = DateTimeOffset.UtcNow;
         if (directories.Count > 768)
-            directories.Clear();
+            foreach (var entry in directories.Where(pair => pair.Key != @"\").OrderBy(pair => pair.Value.Expires).Take(64))
+                directories.TryRemove(entry);
         var result = directories.AddOrUpdate(folder.WindowsPath,
-            _ => CreateCache(folder, now),
-            (_, entry) => entry.Expires > now ? entry : CreateCache(folder, now));
+            _ => CreateCache(folder, now, null),
+            (_, entry) => artwork || entry.Expires > now ||
+                !entry.Children.IsValueCreated ? entry : CreateCache(folder, now, entry.Children.Value));
         try
         {
             return result.Children.Value;
@@ -715,8 +790,16 @@ internal sealed class FilePointDrive : IDokanOperations
         }
     }
 
-    private CachedDirectory CreateCache(Node folder, DateTimeOffset now) =>
-        new(now.AddSeconds(folder.IsDeviceGroup ? 3 : 15), new Lazy<Node[]>(() => List(folder)));
+    private CachedDirectory CreateCache(Node folder, DateTimeOffset now, Node[]? previous) =>
+        new(now.AddSeconds(folder.IsDeviceGroup ? 3 : 15), new Lazy<Node[]>(() =>
+        {
+            try { return List(folder); }
+            catch (Exception error) when (previous is not null && FilePointApi.IsConnectionFailure(error))
+            {
+                SetConnection(DriveConnection.Offline);
+                return previous;
+            }
+        }));
 
     private Node[] List(Node folder)
     {
@@ -736,28 +819,47 @@ internal sealed class FilePointDrive : IDokanOperations
         finally { manifest = manifestRequest.GetAwaiter().GetResult(); }
         var hidden = new HashSet<string>(manifest?.Hidden ?? [], StringComparer.Ordinal);
         var entries = new Dictionary<string, Node>(NameComparer);
+        // Explorer must see the same desktop.ini before and after enumerating
+        // this folder. Keep real server files reachable under distinct names.
+        string? iconName = folder.Icon is { } icon ? FolderIcons.FileName(icon) : null;
+        var conflicts = new List<(RemoteItem Item, bool Directory)>();
         foreach (var item in listing.Folders ?? [])
             AddRemote(item, true);
         foreach (var item in listing.Files ?? [])
             AddRemote(item, false);
+        foreach (var (item, directory) in conflicts)
+        {
+            string stem = Path.GetFileNameWithoutExtension(item.Name), extension = Path.GetExtension(item.Name);
+            string alias = $"{stem} (server){extension}";
+            for (int index = 2; entries.ContainsKey(alias); index++)
+                alias = $"{stem} (server {index}){extension}";
+            AddRemote(item, directory, alias);
+        }
 
         return entries.Values.OrderBy(node => node.Name, NameComparer).ToArray();
 
-        void AddRemote(RemoteItem item, bool directory)
+        void AddRemote(RemoteItem item, bool directory, string? alias = null)
         {
             if (!ValidName(item.Name) || (!directory && IsOfficeLockFile(item.Name)) ||
                 item.Name is ".plexpoint-recycle-bin" or ".plexpoint-history")
                 return;
-            var entry = new Node(item.Name, folder.Source, folder.Path.TrimEnd('/') + "/" + item.Name,
-                ChildPath(folder, item.Name), directory, Math.Max(item.Size, 0), item.Modified,
-                item.Hidden || hidden.Contains(item.Name), directory ? FindIcon(manifest, item.Name) ?? new IconChoice("folder", null) : null,
+            if (alias is null && (NameComparer.Equals(item.Name, "desktop.ini") || NameComparer.Equals(item.Name, iconName)))
+            {
+                conflicts.Add((item, directory));
+                return;
+            }
+            string name = alias ?? item.Name;
+            var entry = new Node(name, folder.Source, folder.Path.TrimEnd('/') + "/" + item.Name,
+                ChildPath(folder, name), directory, Math.Max(item.Size, 0), item.Modified,
+                alias is not null || item.Hidden || hidden.Contains(item.Name),
+                directory ? FindIcon(manifest, item.Name) ?? new IconChoice("folder", null) : null,
                 IconScope: folder.IconScope);
             if (!directory)
             {
                 string source = entry.Source, path = entry.Path;
                 entry.ExactLength = new Lazy<long>(() => api.GetFileLength(source, path));
             }
-            entries.TryAdd(item.Name, entry);
+            entries.TryAdd(name, entry);
         }
     }
 
@@ -769,11 +871,6 @@ internal sealed class FilePointDrive : IDokanOperations
         if (!NameComparer.Equals(requestedName, "desktop.ini") &&
             !requestedName.StartsWith(".filepoint-icon-", StringComparison.OrdinalIgnoreCase))
             return null;
-        // A real file already returned by the server takes precedence over
-        // generated metadata, as it did before icon lookup became independent.
-        if (directories.TryGetValue(folder.WindowsPath, out var known) && known.Children.IsValueCreated &&
-            known.Children.Value.Any(node => node.Data is null && NameComparer.Equals(node.Name, requestedName)))
-            return null;
         if (folder.Icon is { } choice)
         {
             var name = FolderIcons.FileName(choice);
@@ -783,14 +880,14 @@ internal sealed class FilePointDrive : IDokanOperations
                 return null;
             try
             {
-                var image = icons.Load(choice, api);
+                var image = icons.Load(choice, api, offline: Connection == DriveConnection.Offline);
                 return Synthetic(name, image);
             }
-            catch (Exception error) when (error is IOException or HttpRequestException or NotSupportedException
-                or FileFormatException or OperationCanceledException)
+            catch (Exception error) when (IsIconLookupFailure(error) || error is NotSupportedException
+                or FileFormatException or InvalidDataException or ArgumentException)
             {
-                // Fail only this artwork lookup without listing real contents.
-                throw new FileNotFoundException("The folder icon is unavailable.", error);
+                // Never leave Explorer caching a missing image for this folder.
+                return Synthetic(name, icons.Load(new IconChoice("folder", null), api));
             }
         }
         return null;
@@ -916,11 +1013,15 @@ internal sealed class FilePointDrive : IDokanOperations
                             return;
                         var replacement = new CachedManifest(() => fresh);
                         if (manifests.TryUpdate(key, replacement, cached) &&
-                            System.Text.Json.JsonSerializer.Serialize(value) != System.Text.Json.JsonSerializer.Serialize(fresh))
+                            Connection == DriveConnection.Connected && !SameFolderMetadata(value, fresh))
                         {
-                            directories.Clear();
+                            directories.TryRemove(windowsPath, out _);
+                            if (windowsPath == @"\")
+                            {
+                                directories.TryRemove(@"\Drives", out _);
+                                MetadataChanged?.Invoke(@"\Drives");
+                            }
                             MetadataChanged?.Invoke(windowsPath);
-                            if (windowsPath != @"\") MetadataChanged?.Invoke(@"\");
                         }
                     }
                     catch (Exception) { /* Keep the last usable metadata through outages/disconnects. */ }
@@ -938,6 +1039,16 @@ internal sealed class FilePointDrive : IDokanOperations
         }
         return value;
     }
+
+    // Free-space changes in the Home manifest do not change Explorer icons.
+    private static bool SameFolderMetadata(IconManifest? previous, IconManifest current) =>
+        previous is not null && (previous.Hidden ?? []).SequenceEqual(current.Hidden ?? []) &&
+        previous.Icons?.Count == current.Icons?.Count &&
+        (previous.Icons is null || previous.Icons.All(pair =>
+            current.Icons!.TryGetValue(pair.Key, out var choice) && choice == pair.Value)) &&
+        previous.Storage?.Count == current.Storage?.Count &&
+        (previous.Storage is null || previous.Storage.All(pair =>
+            current.Storage!.TryGetValue(pair.Key, out var volume) && volume?.Category == pair.Value?.Category));
 
     private IconManifest? FetchManifest(string source, string path)
     {

@@ -37,13 +37,19 @@ internal sealed class TrayMenu : ContextMenuStrip
         this.quit = AddAction("Quit FilePoint Lite", MenuIcon.Power, quit);
     }
 
-    internal void RefreshState(string? mountPath, bool busy, Version? update, bool hasRecoveryFolder, bool hasRecycleBin)
+    internal void RefreshState(string? mountPath, bool busy, Version? update, bool hasRecoveryFolder, bool hasRecycleBin,
+        DriveConnection? connection, bool retrying)
     {
-        string status = busy ? "Working…" : mountPath is { Length: >= 2 }
-            ? $"Connected · {mountPath[..2]}" : "Not connected";
+        string status = retrying ? "Offline · Retrying" : busy ? "Working…" : mountPath is { Length: >= 2 }
+            ? connection switch
+            {
+                DriveConnection.Offline => $"Offline · {mountPath[..2]} · Retrying",
+                DriveConnection.SignInRequired => "Sign in again",
+                _ => $"Connected · {mountPath[..2]}"
+            } : "Not connected";
         heading.Text = $"FilePoint — {status}";
         themedRenderer.Status = status;
-        themedRenderer.Connected = !busy && mountPath is not null;
+        themedRenderer.Connected = !busy && mountPath is not null && connection == DriveConnection.Connected;
         browse.Enabled = mountPath is not null && !busy;
         browse.Visible = false;
         recycleBin.Visible = hasRecycleBin;
@@ -52,7 +58,6 @@ internal sealed class TrayMenu : ContextMenuStrip
         updates.Text = update is null ? "Updates…" : $"Update {update} available";
         updates.Enabled = quit.Enabled = !busy;
         recovery.Visible = hasRecoveryFolder;
-        recovery.Visible = false;
         Renderer = SystemInformation.HighContrast ? contrastRenderer : themedRenderer;
         heading.Size = new Size(LogicalToDeviceUnits(RowWidth), LogicalToDeviceUnits(HeaderHeight));
         Padding = new Padding(0, LogicalToDeviceUnits(3), 0, LogicalToDeviceUnits(5));
