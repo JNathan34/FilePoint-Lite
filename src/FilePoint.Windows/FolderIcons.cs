@@ -31,7 +31,8 @@ internal sealed class FolderIcons
             .Where(parts => parts.Length == 2)
             .GroupBy(parts => parts[0], StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => int.Parse(group.First()[1], NumberStyles.HexNumber));
-        defaultFolder = new Lazy<byte[]>(() => RenderMaterial(codePoints["folder"]));
+        defaultFolder = new Lazy<byte[]>(() =>
+            disk.Load(MaterialKey("folder"), true, () => RenderMaterial(codePoints["folder"])));
     }
 
     internal static string FileName(IconChoice choice)
@@ -40,20 +41,35 @@ internal sealed class FolderIcons
         return $".filepoint-icon-{Convert.ToHexStringLower(hash.AsSpan(0, 8))}.ico";
     }
 
-    internal static byte[] DesktopIni(IconChoice choice) =>
+    private static string MaterialKey(string name) => "material-v3-dpi\n" + name;
+    private static string RemoteKey(FilePointApi api, string url) => api.IconCacheScope + "\n" + url;
+    private static bool Versioned(string url) =>
+        url.Contains("?v=", StringComparison.Ordinal) || url.Contains("&v=", StringComparison.Ordinal);
+
+    internal string? LocalResource(IconChoice choice, FilePointApi api, bool offline)
+    {
+        // Tabs can resolve a relative resource from different Shell namespaces.
+        // Share one absolute ICO across them without downloading artwork on a
+        // desktop.ini probe. A cold remote icon is still opened by virtual name.
+        if (choice.Material is { } name && codePoints.ContainsKey(name))
+        {
+            Load(choice, api);
+            return disk.LocalResource(MaterialKey(name), true);
+        }
+        return choice.Url is { } url ? disk.LocalResource(RemoteKey(api, url), offline || Versioned(url)) : null;
+    }
+
+    internal static byte[] DesktopIni(IconChoice choice, string? localResource = null) =>
         [.. Encoding.Unicode.GetPreamble(),
-         .. Encoding.Unicode.GetBytes($"[.ShellClassInfo]\r\nIconResource={FileName(choice)},0\r\nIconFile={FileName(choice)}\r\nIconIndex=0\r\n")];
+         .. Encoding.Unicode.GetBytes($"[.ShellClassInfo]\r\nIconResource={localResource ?? FileName(choice)},0\r\nIconFile={FileName(choice)}\r\nIconIndex=0\r\n")];
 
     internal byte[] Load(IconChoice choice, FilePointApi api, bool offline = false)
     {
-        // The normal blue folder is part of FilePoint itself.  Do not make a
-        // disk-cache or HTTP-icon request for every ordinary Explorer folder.
-        // Server manifests can still replace it with a named Material symbol or
-        // a correctly named folder.ico in that specific server folder.
+        // Render or read the default blue folder only once per mount.
         if (choice.Material == "folder")
             return defaultFolder.Value;
         if (choice.Material is { } name && codePoints.TryGetValue(name, out int codePoint))
-            return material.GetOrAdd(name, _ => disk.Load("material-v3-dpi\n" + name, true, () => RenderMaterial(codePoint)));
+            return material.GetOrAdd(name, _ => disk.Load(MaterialKey(name), true, () => RenderMaterial(codePoint)));
 
         if (choice.Url is not { } url)
             throw new FileNotFoundException("FilePoint does not recognize this folder icon.");
@@ -64,7 +80,7 @@ internal sealed class FolderIcons
             foreach (var entry in remote.OrderBy(pair => pair.Value.Expires).Take(64))
                 remote.TryRemove(entry);
         var now = DateTimeOffset.UtcNow;
-        string key = api.IconCacheScope + "\n" + url;
+        string key = RemoteKey(api, url);
         var cached = remote.AddOrUpdate(key, _ => NewIcon(), (_, previous) =>
             offline || previous.Expires > now ? previous : NewIcon());
         try { return cached.Bytes.Value; }
@@ -74,9 +90,8 @@ internal sealed class FolderIcons
             throw;
         }
 
-        bool Versioned() => url.Contains("?v=", StringComparison.Ordinal) || url.Contains("&v=", StringComparison.Ordinal);
-        CachedIcon NewIcon() => new(now.AddMinutes(Versioned() ? 60 : 1),
-            new Lazy<byte[]>(() => disk.Load(key, offline || Versioned(), () => offline
+        CachedIcon NewIcon() => new(now.AddMinutes(Versioned(url) ? 60 : 1),
+            new Lazy<byte[]>(() => disk.Load(key, offline || Versioned(url), () => offline
                 ? throw new FileNotFoundException("This icon is not cached.") : LoadRemote(url, api))));
     }
 

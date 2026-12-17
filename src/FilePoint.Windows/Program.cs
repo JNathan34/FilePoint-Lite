@@ -106,6 +106,7 @@ internal sealed class MountedDrive(DriveMount host, FilePointApi api, Account ac
             var fileSystem = new FilePointDrive(api, icons, user, sources, uploadFailed,
                 hasRecycleBin && account.CanDelete, recycleFailed, hasRecycleBin);
             host = new DriveMount(fileSystem);
+            _ = System.Threading.Tasks.Task.Run(fileSystem.WarmRootIcons);
             ExplorerIntegration.Register(host.Path);
             return new MountedDrive(host, api, account, fileSystem, hasRecycleBin, sessionToken);
         }

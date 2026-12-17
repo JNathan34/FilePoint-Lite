@@ -874,18 +874,22 @@ internal sealed class FilePointDrive : IDokanOperations
         if (folder.Icon is { } choice)
         {
             var name = FolderIcons.FileName(choice);
-            if (NameComparer.Equals(requestedName, "desktop.ini"))
-                return Synthetic("desktop.ini", FolderIcons.DesktopIni(choice));
-            if (!NameComparer.Equals(requestedName, name))
+            bool ini = NameComparer.Equals(requestedName, "desktop.ini");
+            if (!ini && !NameComparer.Equals(requestedName, name))
                 return null;
             try
             {
-                var image = icons.Load(choice, api, offline: Connection == DriveConnection.Offline);
+                bool offline = Connection == DriveConnection.Offline;
+                if (ini)
+                    return Synthetic("desktop.ini", FolderIcons.DesktopIni(choice, icons.LocalResource(choice, api, offline)));
+                var image = icons.Load(choice, api, offline);
                 return Synthetic(name, image);
             }
             catch (Exception error) when (IsIconLookupFailure(error) || error is NotSupportedException
                 or FileFormatException or InvalidDataException or ArgumentException)
             {
+                if (ini)
+                    return Synthetic("desktop.ini", FolderIcons.DesktopIni(choice));
                 // Never leave Explorer caching a missing image for this folder.
                 return Synthetic(name, icons.Load(new IconChoice("folder", null), api));
             }
@@ -944,6 +948,25 @@ internal sealed class FilePointDrive : IDokanOperations
         }
 
         return sources.OrderBy(node => node.Name, NameComparer).ToArray();
+    }
+
+    internal void WarmRootIcons()
+    {
+        // Windows may reuse its first tab's image list without opening the
+        // virtual ICO. Prepare the small set of top-level resources once.
+        try
+        {
+            foreach (var node in Children(root).Take(16))
+            {
+                if (Connection != DriveConnection.Connected) break;
+                if (node.Icon is not { Url: not null } choice) continue;
+                try { icons.Load(choice, api); }
+                catch (Exception error) when (IsIconLookupFailure(error) || error is NotSupportedException
+                    or FileFormatException or InvalidDataException or ArgumentException) { }
+            }
+        }
+        catch (Exception error) when (IsIconLookupFailure(error) || error is ObjectDisposedException
+            or InvalidDataException or UnauthorizedAccessException) { }
     }
 
     internal void RefreshListings()

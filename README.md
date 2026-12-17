@@ -36,7 +36,12 @@ On a folder's first visit, Lite reads icon and hidden-item metadata alongside th
 listing. Later visits reuse that metadata while checking for changes in the
 background. Refresh explicitly reloads the metadata.
 
-Explorer uses FilePoint’s icon settings in every tab. If a folder already contains a
+Explorer tabs can read cached icons directly from a shared local file. Lite prepares
+top-level custom icons in the background and reuses the same blue folder artwork
+throughout the drive. If the local copy is missing, Explorer can still request the
+icon through the mounted folder.
+
+If a folder already contains a
 `desktop.ini`, Lite shows that file as a hidden `desktop (server).ini` in the mounted
 drive, adding a number if necessary. The original name and contents stay on the server.
 

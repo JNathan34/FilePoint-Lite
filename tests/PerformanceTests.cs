@@ -99,6 +99,10 @@ internal static class PerformanceTests
                 "Read child desktop.ini directly from its parent metadata");
             Require(server.Icons == before, "Reading desktop.ini must not download artwork");
             Require(File.ReadAllBytes(Path.Combine(child, FolderIcons.FileName(childChoice))).Length > 22, "Read child artwork");
+            string? localIcon = icons.LocalResource(childChoice, api, offline: false);
+            Require(localIcon is not null && File.ReadAllText(Path.Combine(child, "desktop.ini"))
+                .Contains($"IconResource={localIcon},0"), "A second tab gets an absolute local icon resource");
+            Require(server.Icons == before + 1, "A repeated tab icon lookup reuses the first download");
             Require(server.Listings == listingRequests && server.Manifests == manifests,
                 "Shell icon requests must not enumerate child directories or scan their icons");
             Console.WriteLine("Child Shell icon lookup: 0 child listings, 0 child manifests");
@@ -109,6 +113,8 @@ internal static class PerformanceTests
             restarted.Load(childChoice with { Url = "/__foldericons/icon?id=child&v=2" }, api);
             Require(server.Icons == before + 1, "A changed server version downloads new artwork");
             api.UseToken("other.account.session");
+            Require(restarted.LocalResource(childChoice, api, offline: true) is null,
+                "A new session cannot reuse another account’s local icon path");
             restarted.Load(childChoice, api);
             Require(server.Icons == before + 2, "Separate icon caches between authenticated sessions");
             Console.WriteLine("Restarted icon cache: 0 downloads; changed icon version and account each fetch fresh artwork");
@@ -192,6 +198,8 @@ internal static class PerformanceTests
         disk.Load("unversioned", false, () => original);
         string file = Directory.GetFiles(cache.Path, "*.ico").Single();
         File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-2));
+        Require(disk.LocalResource("unversioned", false) is null && disk.LocalResource("unversioned", true) == file,
+            "Stale artwork can be used offline but must refresh online");
         using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         byte[] updated = (byte[])original.Clone();
@@ -207,13 +215,20 @@ internal static class PerformanceTests
             Require(read.Wait(TimeSpan.FromSeconds(2)) && read.Result.SequenceEqual(original), "Expired artwork stays available during refresh");
             Require(started.Wait(TimeSpan.FromSeconds(2)), "Refresh expired unversioned artwork in the background");
         }
-        finally { release.Set(); }
+        finally
+        {
+            // Reproduce a tab briefly holding the old icon during replacement.
+            using var oldIcon = File.OpenRead(file);
+            release.Set();
+            Thread.Sleep(50);
+        }
         Require(SpinWait.SpinUntil(() =>
         {
             try { return File.ReadAllBytes(file).SequenceEqual(updated); }
             catch (IOException) { return false; }
         }, TimeSpan.FromSeconds(5)), "Persist the background artwork update");
         File.WriteAllBytes(file, [1, 2, 3]);
+        Require(disk.LocalResource("unversioned", true) is null, "Do not advertise a corrupt local icon");
         Require(disk.Load("unversioned", false, () => original).SequenceEqual(original), "Recover from a corrupt disk cache entry");
         Console.WriteLine("Expired icon served during blocked background refresh; refreshed and corrupt-cache recovery passed");
     }

@@ -25,9 +25,15 @@ internal static class Program
             foreach (string folder in folders)
             {
                 string ini = Path.Combine(folder, "desktop.ini");
+                string virtualName = File.ReadLines(ini).Single(line => line.StartsWith("IconFile=", StringComparison.Ordinal))
+                    ["IconFile=".Length..];
+                Require(virtualName.StartsWith(".filepoint-icon-") && Path.GetFileName(virtualName) == virtualName,
+                    "Expected a FilePoint icon");
+                var bytes = File.ReadAllBytes(Path.Combine(folder, virtualName));
                 var initial = File.ReadAllText(ini);
-                string icon = File.ReadLines(ini).Single(line => line.StartsWith("IconResource=", StringComparison.Ordinal))
-                    ["IconResource=".Length..].Split(',')[0];
+                string icon = IconResource(ini);
+                Require(Path.IsPathFullyQualified(icon) && File.ReadAllBytes(icon).SequenceEqual(bytes),
+                    "Cached artwork matches the mounted icon");
                 CheckShellIcon(folder, icon);
                 _ = Directory.GetFileSystemEntries(folder);
                 Require(File.ReadAllText(ini) == initial, "Unstable folder metadata");
@@ -262,21 +268,31 @@ internal static class Program
         Require(Directory.Exists(Path.Combine(mount, "Drives", "Backup")) && !Directory.Exists(Path.Combine(mount, "Backup")),
             "Backup is grouped with the drives without moving the server source");
         Require(Directory.GetDirectories(mount).Length == 3 && !Directory.Exists(Path.Combine(mount, "Home")), "Drive scopes");
+        void CheckTabIcon(string directory, IconChoice expected)
+        {
+            string iniPath = Path.Combine(directory, "desktop.ini");
+            byte[] image = File.ReadAllBytes(Path.Combine(directory, FolderIcons.FileName(expected)));
+            string local = IconResource(iniPath);
+            Require(Path.IsPathFullyQualified(local) && !local.StartsWith(mount, StringComparison.OrdinalIgnoreCase) &&
+                File.ReadAllBytes(local).SequenceEqual(image), "Explorer receives matching local artwork");
+            CheckShellIcon(directory, local);
+        }
+
         string devices = Path.Combine(mount, "Connected devices");
         string usb = Path.Combine(devices, "USB Drive");
         Require(Directory.GetDirectories(devices).Length == 2 && !Directory.Exists(Path.Combine(devices, "Locked USB")),
             "Only ready devices appear in Explorer");
-        CheckShellIcon(devices, FolderIcons.FileName(new IconChoice(null, "/__foldericons/device-icon?kind=device")));
-        CheckShellIcon(usb, FolderIcons.FileName(new IconChoice(null, "/__foldericons/device-icon?kind=usb")));
+        CheckTabIcon(devices, new IconChoice(null, "/__foldericons/device-icon?kind=device"));
+        CheckTabIcon(usb, new IconChoice(null, "/__foldericons/device-icon?kind=usb"));
         Require(File.ReadAllText(Path.Combine(usb, "PORTABLE.txt")) == "0123456789AB", "Open a device file through Explorer");
         fixture.DeviceAttached = false;
         Require(SpinWait.SpinUntil(() => Directory.GetDirectories(devices).Length == 0, TimeSpan.FromSeconds(8)),
             "Devices disappear after the server reports disconnection and the folder refreshes");
         var rootIcon = api.GetIcons("Home", "").Icons!["Test source"];
-        CheckShellIcon(source, FolderIcons.FileName(rootIcon));
+        CheckTabIcon(source, rootIcon);
         string scoped = Path.Combine(mount, "Scoped source");
-        CheckShellIcon(scoped, FolderIcons.FileName(new IconChoice("hard_drive", null)));
-        CheckShellIcon(Path.Combine(scoped, "Scoped child"), FolderIcons.FileName(new IconChoice("person", null)));
+        CheckTabIcon(scoped, new IconChoice("hard_drive", null));
+        CheckTabIcon(Path.Combine(scoped, "Scoped child"), new IconChoice("person", null));
         Require(File.ReadAllText(Path.Combine(source, "FILE.txt")) == "0123456789AB",
             "File open through Windows when the listing reports allocated size");
         string folder = Path.Combine(source, "My folder");
@@ -286,18 +302,18 @@ internal static class Program
         var choice = new IconChoice("folder", null);
         Require(File.ReadAllText(ini).Contains(FolderIcons.FileName(choice)), "Synthetic desktop.ini contents");
         Require(File.ReadAllBytes(Path.Combine(folder, FolderIcons.FileName(choice))).Length > 100, "Synthetic ICO contents");
-        CheckShellIcon(folder, FolderIcons.FileName(choice));
+        CheckTabIcon(folder, choice);
         string original = File.ReadAllText(ini);
         var children = Directory.GetFiles(folder);
         Require(children.Length == 2 && children.Contains(Path.Combine(folder, "desktop (server 2).ini")) &&
             File.ReadAllText(Path.Combine(folder, "desktop (server 2).ini")) == "0123456789AB",
             "Keep the original server ini accessible even if the first alias is taken");
         Require(File.ReadAllText(ini) == original, "Enumerating a child must not replace its generated desktop.ini");
-        CheckShellIcon(folder, FolderIcons.FileName(choice));
-        CheckShellIcon(Path.Combine(source, "Plain folder"), FolderIcons.FileName(new IconChoice("folder", null)));
-        CheckShellIcon(Path.Combine(folder, "Nested folder"), FolderIcons.FileName(new IconChoice("person", null)));
+        CheckTabIcon(folder, choice);
+        CheckTabIcon(Path.Combine(source, "Plain folder"), new IconChoice("folder", null));
+        CheckTabIcon(Path.Combine(folder, "Nested folder"), new IconChoice("person", null));
         var icoChoice = api.GetIcons("Test source", "/").Icons!["ICO folder"];
-        CheckShellIcon(Path.Combine(source, "ICO folder"), FolderIcons.FileName(icoChoice));
+        CheckTabIcon(Path.Combine(source, "ICO folder"), icoChoice);
         string remoteIcon = Path.Combine(source, "ICO folder", FolderIcons.FileName(icoChoice));
         byte[] artwork = File.ReadAllBytes(remoteIcon);
         int transitions = 0;
@@ -309,7 +325,7 @@ internal static class Program
             "Notify only once per outage while keeping the mount");
         Require(Directory.GetDirectories(source).Length == 3 && File.ReadAllText(ini) == original &&
             File.ReadAllBytes(remoteIcon).SequenceEqual(artwork), "Cached folder listings and artwork survive an outage");
-        CheckShellIcon(folder, FolderIcons.FileName(choice));
+        CheckTabIcon(folder, choice);
         fixture.Unreachable = false;
         fs.CheckConnection();
         Require(transitions == 2 && fs.Connection == DriveConnection.Connected &&
@@ -361,11 +377,17 @@ internal static class Program
         Console.WriteLine("Passed dropped-drive detection and remount with the existing session.");
     }
 
+    private static string IconResource(string ini) =>
+        File.ReadLines(ini).Single(line => line.StartsWith("IconResource=", StringComparison.Ordinal))
+            ["IconResource=".Length..^2];
+
     private static void CheckShellIcon(string path, string expectedName)
     {
         const uint iconLocation = 0x00001000;
         var result = SHGetFileInfo(path, 0, out var fileInfo, (uint)Marshal.SizeOf<ShellFileInfo>(), iconLocation);
-        Require(result != IntPtr.Zero && Path.GetFileName(fileInfo.DisplayName) == expectedName,
+        Require(result != IntPtr.Zero && (Path.IsPathFullyQualified(expectedName)
+            ? string.Equals(fileInfo.DisplayName, expectedName, StringComparison.OrdinalIgnoreCase)
+            : Path.GetFileName(fileInfo.DisplayName) == expectedName),
             $"Windows Shell icon for '{Path.GetFileName(path)}' returned '{fileInfo.DisplayName}'.");
     }
 
